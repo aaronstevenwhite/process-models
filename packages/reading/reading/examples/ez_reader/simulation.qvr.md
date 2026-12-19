@@ -1,0 +1,171 @@
+---
+title: "Simulating E-Z Reader"
+description: "Runs the events of E-Z Reader in order within a budget of events and returns the fixations in temporal order, with the stage timing checked at fixed draws."
+---
+
+A run of [E-Z Reader](../ez_reader.qvr.md) repeatedly applies the earliest of [its events](events.qvr.md) until the last word has been integrated. This page runs the events, validates the inputs, and collects the fixations.
+
+## Running the simulation
+
+`simulate` takes the parameters, a nonempty tensor of words, and the initial gaze position. Its static argument `Event` is the largest number of events that the run may take. The run is a `scan` along `Event` steps. Each step draws one packet of random numbers through the `Random` effect and applies the next event, unless the last word has already been integrated, in which case it leaves the state unchanged and draws nothing. The function can thus be used within a larger probabilistic program, and a run that ends early makes no further draws.
+
+An event ends at most one fixation, so the run ends at most `Event` fixations. A `fold` over the scanned states writes each completed fixation into the next slot of a zero-filled buffer, in order of time. The first `recorded` slots hold the fixations, and the remaining slots hold zeros. Each fixation ends at the launch of the ensuing saccade.
+
+The result states whether the simulation was completed, reached the largest number of events, or received invalid input. If it reached the largest number, the fixation in progress is omitted. The input is invalid if there are no words, if the gaze or a parameter is not finite, if a word has no letters, a letter that is present but not finite, a mean duration that is not positive, or a probability outside $[0, 1]$.
+
+```qvr
+import reading.examples.ez_reader as Z
+import reading.examples.ez_reader.events as E
+import std.math as M
+
+export family Status : Type
+    constructor Completed : Status
+    constructor EventLimit : Status
+    constructor InvalidInput : Status
+
+export family Scanpath[Event : Nat] : Type = {fixations : E.Fixation[Fin Event], recorded : Int, end_time : Real, status : Status}
+
+define check_word[Letter : Nat](valid : Bool, p : Z.Params, word : Z.Word[Letter]) : Bool !{} =
+    let finite <- M.finite(word.center + word.log_frequency + word.integration_mean)
+    let infinity <- M.inf()
+    let letters = sum(real(word.present))
+    let unbounded = sum(real(word.present) * (1.0 - real(abs(word.letters) < infinity)))
+    let mean <- Z.lexical_mean(p, word.log_frequency, word.predictability)
+    return valid && finite && letters > 0.0 && unbounded == 0.0 && mean > 0.0 && word.integration_mean > 0.0 && word.predictability >= 0.0 && word.predictability <= 1.0 && word.rapid_failure >= 0.0 && word.rapid_failure <= 1.0 && word.return_to_source >= 0.0 && word.return_to_source <= 1.0
+
+define valid_params(p : Z.Params) : Bool !{} =
+    let finite <- M.finite(p.alpha1 + p.alpha2 + p.alpha3 + p.acuity + p.delta + p.visual_delay + p.attention_mean + p.labile_mean + p.committed_mean + p.flight_time + p.regression_delay + p.preferred_length + p.bias_intercept + p.bias_divisor + p.error_intercept + p.error_slope + p.refixation_slope)
+    return finite && p.alpha1 > 0.0 && p.alpha2 >= 0.0 && p.alpha3 >= 0.0 && p.acuity >= 1.0 && p.delta > 0.0 && p.visual_delay >= 0.0 && p.attention_mean > 0.0 && p.labile_mean > 0.0 && p.committed_mean > 0.0 && p.flight_time > 0.0 && p.regression_delay >= 0.0 && p.preferred_length >= 0.0 && p.bias_divisor > 0.0 && p.error_intercept >= 0.0 && p.error_slope >= 0.0 && p.refixation_slope >= 0.0
+
+family ScanpathBuffer[Event : Nat] : Type = {words : Int[Fin Event], measures : Real[Fin Event, Fin 3], count : Int}
+
+export define collect[Event : Nat](start : E.State, states : E.State[Fin Event]) : Scanpath[Event] !{} =
+    let words = for i : Fin Event. 0
+    let measures = for i : Fin Event, j : Fin 3. 0.0
+    let empty : ScanpathBuffer[Event] = {words = words, measures = measures, count = 0}
+    let kept <- fold(states, empty, record_fixation)
+    let packed : E.Fixation[Fin Event] = for i : Fin Event. {word = kept.words[i], location = kept.measures[i, 0], onset = kept.measures[i, 1], duration = kept.measures[i, 2]}
+    if length(states) == 0 then
+        return {fixations = packed, recorded = kept.count, end_time = start.time, status = EventLimit}
+    else
+        let last = states[length(states) - 1]
+        if last.finished then
+            return {fixations = packed, recorded = kept.count, end_time = last.time, status = Completed}
+        else
+            return {fixations = packed, recorded = kept.count, end_time = last.time, status = EventLimit}
+where
+    define record_fixation(kept : ScanpathBuffer[Event], state : E.State) : ScanpathBuffer[Event] !{} =
+        if state.emitted then
+            let position = kept.count
+            let words = scatter_add(kept.words, [position], [state.last.word], axis=0)
+            let positions = [[position, position, position]]
+            let row = [[state.last.location, state.last.onset, state.last.duration]]
+            let measures = scatter_add(kept.measures, positions, row, axis=0)
+            return {words = words, measures = measures, count = position + 1}
+        else
+            return kept
+
+define random_step[Count : Nat, Letter : Nat](p : Z.Params, words : (Z.Word[Letter])[Fin Count], state : E.State) : E.State !{E.random} =
+    if state.finished then
+        return (state \ emitted) ++ {emitted = false}
+    else
+        let draws <- E.draw_noise()
+        E.next_event[Count, Letter](p, words, state, draws)
+
+export define simulate[Event : Nat, Count : Nat, Letter : Nat](p : Z.Params, words : (Z.Word[Letter])[Fin Count], initial_gaze : Real) : Scanpath[Event] !{E.random} =
+    let params_ok <- valid_params(p)
+    let words_ok <- fold(words, true, valid -> word -> check_word(valid, p, word))
+    let gaze_ok <- M.finite(initial_gaze)
+    if length(words) == 0 || not params_ok || not words_ok || not gaze_ok then
+        let blank : E.Fixation = {word = 0, location = 0.0, onset = 0.0, duration = 0.0}
+        return {fixations = for i : Fin Event. blank, recorded = 0, end_time = 0.0, status = InvalidInput}
+    else
+        let viewed <- Z.nearest[Count, Letter](words, initial_gaze)
+        let start <- E.initial(p, initial_gaze, viewed)
+        let steps = for i : Fin Event. i
+        let states <- scan(steps, start, state -> step -> random_step(p, words, state))
+        collect[Event](start, states)
+```
+
+## Using the result
+
+The [measures of `reading.fixations`](../../fixations.qvr.md) can be computed from the first `recorded` fixations by assigning each word to a region. The sequence gives the landing positions but not which saccades were intended or cancelled, which a likelihood for observed data would need to sum over.
+
+To combine a simulated scanpath with other recordings, each fixation can be represented as a `Held` interval of a timed stream in [`timecourse`](https://github.com/quivers-dev/timeseries/blob/main/packages/timecourse/timecourse.qvr.md), on a clock of 0.001 seconds per unit.
+
+## Examples
+
+The examples replace the random draws with the fixed values of [the events](events.qvr.md#examples), so that every duration equals its mean. For two one-letter words seven characters apart, the first saccade is launched after 50 ms of visual delay, 98 ms for $L_1$, 125 ms for $M_1$ and 25 ms for $M_2$, at $50 + 98 + 125 + 25 = 298$ ms, and the next fixation begins 25 ms later. That launch is the seventh event. A run of six events thus records no fixation, a run of seven records the first one and stops, and a run of forty is completed with two.
+
+```qvr
+define fixed_step[Count : Nat, Letter : Nat](p : Z.Params, words : (Z.Word[Letter])[Fin Count], state : E.State, draws : E.Noise) : E.State !{} =
+    if state.finished then
+        return (state \ emitted) ++ {emitted = false}
+    else
+        E.next_event[Count, Letter](p, words, state, draws)
+
+define fixed_path[Event : Nat]() : Scanpath[Event] !{} =
+    let p <- Z.default_params()
+    let first <- Z.fixture_word(0.0, 0.0, 0.0)
+    let second <- Z.fixture_word(7.0, 0.0, 0.0)
+    let words = [first, second]
+    let draws <- E.unit_draws()
+    let start <- E.initial(p, 0.0, 0)
+    let steps = for i : Fin Event. i
+    let states <- scan(steps, start, state -> step -> fixed_step(p, words, state, draws))
+    collect[Event](start, states)
+
+define default_fixture() : Bool !{} =
+    let path <- fixed_path[40]()
+    let a = path.fixations[0]
+    let b = path.fixations[1]
+    case path.status
+        Completed =>
+            return path.recorded == 2 && a.word == 0 && a.onset == 0.0 && a.duration == 298.0 && b.word == 1 && b.onset == 323.0 && b.location == 7.0 && b.duration > 0.0 && path.fixations[2].duration == 0.0
+        _ =>
+            return false
+
+define budget_fixture() : Bool !{} =
+    let none <- fixed_path[0]()
+    let before <- fixed_path[6]()
+    let launched <- fixed_path[7]()
+    case (none.status, before.status, launched.status)
+        (EventLimit, EventLimit, EventLimit) =>
+            return none.recorded == 0 && none.end_time == 0.0 && before.recorded == 0 && before.end_time == 273.0 && launched.recorded == 1 && launched.end_time == 298.0 && launched.fixations[0].duration == 298.0
+        _ =>
+            return false
+
+test "independent lexical and motor clocks produce the expected two fixations" [numbers=float64] =
+    expect default_fixture()
+
+test "a run that reaches its largest number of events omits the fixation in progress" [numbers=float64] =
+    expect budget_fixture()
+```
+
+Invalid input is reported before any draw. A word whose only present letter is not finite is invalid, while a padded letter that is not finite is ignored.
+
+```qvr
+define invalid_fixture() : Bool !{E.random} =
+    let p <- Z.default_params()
+    let word <- Z.fixture_word(0.0, 0.0, 0.0)
+    let infinity <- M.inf()
+    let broken : Z.Word[1] = {center = 0.0, letters = [infinity], present = [true], log_frequency = 0.0, predictability = 0.0, integration_mean = 25.0, rapid_failure = 0.0, return_to_source = 1.0}
+    let padded : Z.Word[2] = {center = 0.0, letters = [0.0, infinity], present = [true, false], log_frequency = 0.0, predictability = 0.0, integration_mean = 25.0, rapid_failure = 0.0, return_to_source = 1.0}
+    let none : (Z.Word[1])[Fin 0] = for i : Fin 0. word
+    let empty <- simulate[4, 0, 1](p, none, 0.0)
+    let unbounded <- simulate[4, 1, 1](p, [broken], 0.0)
+    let away <- simulate[4, 1, 1](p, [word], infinity)
+    let accepted <- simulate[0, 1, 2](p, [padded], 0.0)
+    case (empty.status, unbounded.status, away.status, accepted.status)
+        (InvalidInput, InvalidInput, InvalidInput, EventLimit) =>
+            return empty.recorded == 0
+        _ =>
+            return false
+
+test "invalid words, gaze and an empty line are refused and padding is ignored" [numbers=float64] =
+    expect invalid_fixture()
+```
+
+## References
+
+- Reichle, E. D., Warren, T., & McConnell, K. (2009). Using E-Z Reader to model the effects of higher level language processing on eye movements during reading. *Psychonomic Bulletin & Review*, 16(1), 1–21. [doi:10.3758/PBR.16.1.1](https://doi.org/10.3758/PBR.16.1.1)

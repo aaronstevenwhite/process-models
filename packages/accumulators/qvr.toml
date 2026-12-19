@@ -1,0 +1,9 @@
+[package]
+name = "accumulators"
+version = "0.1.0"
+quivers = ">=0.90"
+modules = ["accumulators"]
+
+[dependencies]
+chronometry = { version = "0.1.0", package = "@did:plc:f5ikyd5ukm7tugfwrqb5mbpq/chronometry" }
+observation = { version = "0.1.0", package = "@did:plc:f5ikyd5ukm7tugfwrqb5mbpq/observation" }

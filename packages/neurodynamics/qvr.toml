@@ -1,0 +1,8 @@
+[package]
+name = "neurodynamics"
+version = "0.1.0"
+quivers = ">=0.90"
+modules = ["neurodynamics", "neurodynamics.dynamics", "neurodynamics.synapses", "neurodynamics.states"]
+
+[dependencies]
+fmri = { version = "0.1.0", package = "@did:plc:f5ikyd5ukm7tugfwrqb5mbpq/fmri" }

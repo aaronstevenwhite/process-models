@@ -1,0 +1,6 @@
+[workspace]
+members = [
+    "packages/reading",
+    "packages/accumulators",
+    "packages/neurodynamics",
+]
