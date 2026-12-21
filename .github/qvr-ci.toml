@@ -43,3 +43,6 @@ path = "packages/fmri"
 [checks]
 workflow = "check.yml"
 systems = ["ubuntu-latest", "macos-15"]
+
+[source]
+packages = ["examples/accumulator_deadline"]

@@ -1,23 +1,19 @@
 # Changelog
 
-## Unreleased
+The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
-- Take fixations as a `Fixation[Fin Step]` tensor in `measures[Step]` and `increments[Step]`, and fold the first-pass state along it.
-- Take fixated positions as an `Int[Fin Fixation]` tensor in `before_boundary[Fixation]`.
-- Take the steps of a path as a `PathStep[Event][Fin Step]` tensor in `path_score[Event, Step]`, folding the jump scores and adding the final interval once.
-- Find the region at a position with `std.data.find`.
-- Take the location scores of `fixation[Location]` and `lognormal_fixation[Location]` as a `Real[Fin Location]` vector, matching `chronometry.choice.choice`.
-- Split the E-Z Reader example into the model, its events and the simulation. The simulation takes padded letters with a presence mask, scans a static number of events, and returns the fixations compacted into a tensor with their count.
+## [0.1.0] - Unreleased
 
-## 0.1.0
+### Added
 
-- Represent reading regions and display windows.
-- Derive first-pass, go-past, and total measures from fixations.
-- Score offered fixation locations and censored latencies with a common
-  chronometry law.
-- Derive self-paced reveal times and estimate a landing amplitude from
-  sensory and prior uncertainty.
-- Decompose first-pass and later regional measurements into increments for joint models.
-- Build segment-bound spillover predictors and average logistic predictions over reader intercepts.
-- Compute character processing rates and landing densities, and score paths of
-  timed jumps with terminal censoring.
+- Reading regions and display windows. `region_of` finds the region at a position, and `moving_window` and `before_boundary[Fixation]` take the reading direction and the fixated positions as an `Int[Fin Fixation]` tensor.
+- First-pass, go-past and total measures derived from fixations. `measures[Step]` and `increments[Step]` take the fixations as a `Fixation[Fin Step]` tensor. A trial that ends before the eyes leave the target bounds the gaze duration, the go-past time and the selective go-past time from below.
+- Scores of offered fixation locations and censored latencies under a common chronometry law. `fixation[Location]` and `lognormal_fixation[Location]` take the location scores as a `Real[Fin Location]` vector.
+- Self-paced reveal times, and a landing amplitude estimated from sensory and prior uncertainty.
+- Increments of first-pass and later regional measurements for joint models.
+- Spillover predictors that stay within a contiguous run of one segment identifier, and logistic predictions averaged over reader intercepts.
+- Character processing rates and landing densities.
+- `path_score[Event, Step]` scores a path of timed jumps with terminal censoring. It takes the steps as a `PathStep[Event][Fin Step]` tensor.
+- An E-Z Reader example in three pages: the model, its events and the simulation. The simulation takes padded letters with a presence mask, scans a static number of events, and returns the fixations compacted into a tensor with their count. The eye-to-brain delay applies to every fixation.
+- A SWIFT example of activation and saccade targeting.
+- Reference values computed with the Python standard library check the nine-point reader average and the mixture landing density.

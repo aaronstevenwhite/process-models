@@ -1,11 +1,13 @@
 # Changelog
 
-## Unreleased
+The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
-- Take the clocks of a ballistic race as a `Ballistic[Fin Clock]` tensor in `ballistic_score[Clock]`, and fold the race along it.
-- Average a narrow range of starting points with the nodes and weights of `gauss_legendre`.
-- Score deadline and nonwinning clocks with direct normal-tail integration in log space when needed, so a rounded cumulative probability cannot turn a finite log survival into negative infinity.
+## [0.1.0] - Unreleased
 
-## 0.1.0
+### Added
 
-- Score first passage under Wiener diffusion and linear ballistic accumulation.
+- `wiener_score` scores a first passage under Wiener diffusion. A positive, finite latency no later than the nondecision delay has a score of negative infinity, and a latency that is not positive and finite is an invalid observation.
+- `ballistic_score[Clock]` scores a race under linear ballistic accumulation. It takes the clocks as a `Ballistic[Fin Clock]` tensor and folds the race along it.
+- A narrow range of starting points is averaged with the nodes and weights of `gauss_legendre`.
+- Deadlines and nonwinning clocks are scored by direct normal-tail integration in log space where a rounded cumulative probability would turn a finite log survival into negative infinity.
+- Reference values computed with the Python standard library check the diffusion density, the race and the quadrature switch.
