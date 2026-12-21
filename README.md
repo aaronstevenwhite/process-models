@@ -8,12 +8,12 @@ The packages are [literate programs](https://quivers.dev/reference/qvr/literate-
 
 The collection covers three kinds of process: the accumulation of evidence toward a choice, the control of eye movements and of self-paced presentation in reading, and the dynamics of interacting neural populations. Each member implements particular published models of its kind, which its README lists. General coverage of any of the three fields, such as hierarchical fitting of choice models or reference fits of the reading models, is outside the collection.
 
-Use Python 3.14 and Quivers 0.92.0 with its `layers` extra, the versions that the checks in this repository install. From a checkout, run `qvr ci layout` at the workspace root to check the member manifests and list the members. Then run `qvr ci source --member accumulator_deadline` to check the linked client. The command stages the client's dependencies, builds it against the `accumulators` member by path and runs its one test. The expected result is a successful build and one passing test. The client is [Scoring two candidate accumulators](examples/accumulator_deadline/src/accumulator_deadline.qvr.md).
+Use Python 3.14 and Quivers 0.95.0 with its `layers` extra, the versions that the checks in this repository install. From a checkout, run `qvr ci layout` at the workspace root to check the member manifests and list the members. Then run `qvr ci source --member accumulator_deadline` to check the linked client. The command stages the client's dependencies, builds it against the `accumulators` member by path and runs its one test. The expected result is a successful build and one passing test. The client is [Scoring two candidate accumulators](examples/accumulator_deadline/src/accumulator_deadline.qvr.md).
 
 To use a member in a project of your own from the registry, install Quivers with the `layers` extra and run `qvr add` with the publisher-qualified name of the package from the directory that contains your project's `qvr.toml`. The Releases section gives the publication status.
 
 ```sh
-python -m pip install 'quivers[layers]>=0.91'
+python -m pip install 'quivers[layers]>=0.95'
 qvr add @aaronstevenwhite.io/reading
 ```
 

@@ -11,7 +11,7 @@ In a local project, set the `reading` dependency to the path of this package bef
 For a published version, install Quivers with the `layers` extra using Python 3.14 or later, and run `qvr add` with the package's publisher-qualified name from the directory containing your project's `qvr.toml`.
 
 ```sh
-python -m pip install 'quivers[layers]>=0.91'
+python -m pip install 'quivers[layers]>=0.95'
 qvr add @aaronstevenwhite.io/reading
 ```
 
@@ -52,9 +52,11 @@ Run `qvr ci source --member reading` at the workspace root to stage the dependen
 
 The tests evaluate each definition at a few fixed inputs. Real-valued results are compared in double precision, to within $10^{-12}$ in the modules and to within $10^{-10}$ or tighter in the examples, and counts, flags and sums of listed durations are compared exactly. Each page says which of its functions its tests cover.
 
+Run `python -m pytest -q checks` in this package directory for the host checks, which need pytest beside Quivers. `checks/test_reference_values.py` recomputes, with the Python standard library only, the pinned constants of the tests that are not closed forms: the logistic-normal average of `reading.links`, by the trapezoidal rule on a fine grid and by a separately constructed nine-point Gauss–Hermite rule, and the two-word landing density of `reading.targeting`, written out term by term.
+
 ## Versions
 
-The manifest identifies version 0.1.0 and requires Quivers >=0.91. The workspace README describes [how versions are published](https://github.com/aaronstevenwhite/process-models#releases). See the [changelog](CHANGELOG.md) for changes and migration notes.
+The manifest identifies version 0.1.0 and requires Quivers >=0.95. The workspace README describes [how versions are published](https://github.com/aaronstevenwhite/process-models#releases). See the [changelog](CHANGELOG.md) for changes and migration notes.
 
 ## License
 
