@@ -19,6 +19,8 @@ REFERENCE = 0.6477264385258688
 NINE_POINT = 0.6480238755333352
 TOLERANCE = 5e-4
 SWIFT_HISTORY = -35.232004219602864
+SWIFT_REFIXATION = -31.02175694888819
+SWIFT_PAUSING = -38.1672103393766
 
 
 def logistic(x: float) -> float:
@@ -287,6 +289,102 @@ def swift_history() -> float:
     far = normal_density(5.5, 6.0 + 0.5 - 0.25 * 6.0, 1.0 + 0.5 * 6.0)
     total += log(0.5 * near + 0.5 * far)
     return total
+
+
+def swift_refixation() -> float:
+    """Return the log likelihood of a SWIFT history with a refixation, from Seelig et al. (2020).
+
+    The words, parameters and gaze of ``swift_history``, with the refixation
+    factor 0.9. The history: word 0 rises after 5 units, so that it is the
+    only target; the timer ends after 20, the labile stage after 30, the
+    nonlabile stage after 5, and the saccade after 8, landing at 0.5 on word
+    0 again, while word 1, still rising, pauses (Section 2.4). The refixation
+    resets the timer and starts a labile stage at once (Section 3, case 3),
+    whose mean is shortened by the factor (Section 2.5); it ends after 25,
+    and then 10 units pass with no transition.
+
+    Returns
+    -------
+    float
+        The sum of the log densities of the six transitions, the log probability
+        that nothing happens in the final interval, and the log density of the
+        landing position at its only target.
+    """
+    alpha, inhibition, span, refixation = 50.0, 0.6, 8.0, 0.9
+    timer_rate = 1.0 / 250.0
+
+    def words(gaze: float, moving: tuple[bool, bool]) -> list[float]:
+        return [letter_rate(c - gaze, span) / alpha if m else 0.0 for c, m in zip((0.0, 6.0), moving)]
+
+    def timer(foveal: float) -> float:
+        return timer_rate / (1.0 + inhibition * foveal / alpha)
+
+    steps = [
+        ([timer(0.0), 0.0, 0.0, 0.0, *words(0.0, (True, True))], 5.0, 4),
+        ([timer(50.0), 0.0, 0.0, 0.0, *words(0.0, (True, True))], 20.0, 0),
+        ([timer(50.0), 1.0 / 100.0, 0.0, 0.0, *words(0.0, (True, True))], 30.0, 1),
+        ([timer(50.0), 0.0, 1.0 / 50.0, 0.0, *words(0.0, (True, True))], 5.0, 2),
+        ([timer(50.0), 0.0, 0.0, 1.0 / 20.0, *words(0.0, (True, False))], 8.0, 3),
+        ([timer(50.0), 1.0 / (100.0 * refixation), 0.0, 0.0, *words(0.5, (True, True))], 25.0, 1),
+    ]
+    total = fsum(log(rates[event]) - wait * fsum(rates) for rates, wait, event in steps)
+    terminal = [timer(50.0), 0.0, 1.0 / 50.0, 0.0, *words(0.5, (True, True))]
+    total -= 10.0 * fsum(terminal)
+    total += log(normal_density(0.5, 0.0 + 0.5, 1.0))
+    return total
+
+
+def swift_pausing() -> float:
+    """Return the log likelihood of a SWIFT history with a paused labile stage, from Seelig et al. (2020).
+
+    The words, parameters and gaze of ``swift_history``. The history: word 1
+    rises after 5 units, so that it is the only target; the timer ends after
+    20 and the labile stage after 30; the timer ends again after 5, and the
+    new labile stage, at its last step, pauses (Section 3, case 1) through
+    the nonlabile stage, which ends after 5, and the saccade, which ends
+    after 8, landing at 5.5 on word 1; the labile stage then ends after 4,
+    and 6 units pass with no transition.
+
+    Returns
+    -------
+    float
+        The sum of the log densities of the seven transitions, the log
+        probability that nothing happens in the final interval, and the log
+        density of the landing position at its only target, launched from 0.
+    """
+    alpha, inhibition, span = 50.0, 0.6, 8.0
+    timer_rate = 1.0 / 250.0
+
+    def words(gaze: float, moving: tuple[bool, bool]) -> list[float]:
+        return [letter_rate(c - gaze, span) / alpha if m else 0.0 for c, m in zip((0.0, 6.0), moving)]
+
+    def timer(foveal: float) -> float:
+        return timer_rate / (1.0 + inhibition * foveal / alpha)
+
+    steps = [
+        ([timer(0.0), 0.0, 0.0, 0.0, *words(0.0, (True, True))], 5.0, 5),
+        ([timer(0.0), 0.0, 0.0, 0.0, *words(0.0, (True, True))], 20.0, 0),
+        ([timer(0.0), 1.0 / 100.0, 0.0, 0.0, *words(0.0, (True, True))], 30.0, 1),
+        ([timer(0.0), 0.0, 1.0 / 50.0, 0.0, *words(0.0, (True, True))], 5.0, 0),
+        ([timer(0.0), 0.0, 1.0 / 50.0, 0.0, *words(0.0, (True, True))], 5.0, 2),
+        ([timer(0.0), 0.0, 0.0, 1.0 / 20.0, *words(0.0, (False, True))], 8.0, 3),
+        ([timer(50.0), 1.0 / 100.0, 0.0, 0.0, *words(5.5, (True, True))], 4.0, 1),
+    ]
+    total = fsum(log(rates[event]) - wait * fsum(rates) for rates, wait, event in steps)
+    terminal = [timer(50.0), 0.0, 1.0 / 50.0, 0.0, *words(5.5, (True, True))]
+    total -= 6.0 * fsum(terminal)
+    total += log(normal_density(5.5, 6.0 + 0.5 - 0.25 * 6.0, 1.0 + 0.5 * 6.0))
+    return total
+
+
+def test_swift_refixation() -> None:
+    """The pinned refixation history value starts a shortened labile stage and pauses a rising word."""
+    assert swift_refixation() == pytest.approx(SWIFT_REFIXATION, abs=1e-12)
+
+
+def test_swift_pausing() -> None:
+    """The pinned pausing history value holds the labile stage through the nonlabile stage and the saccade."""
+    assert swift_pausing() == pytest.approx(SWIFT_PAUSING, abs=1e-12)
 
 
 def test_swift_history() -> None:
