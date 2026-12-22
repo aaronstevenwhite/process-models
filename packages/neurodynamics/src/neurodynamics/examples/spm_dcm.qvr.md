@@ -42,11 +42,18 @@ define effective_matrix[Region : Nat, Input : Nat](
     let raw <- Dynamics.modulated_matrix[Region, Input](state, input, p.intrinsic, p.input_gain, p.state_gain)
     return for i : Fin Region, j : Fin Region. select(i == j, -0.5 * exp(raw[i, j]), raw[i, j])
 
+#! SPM12's neural state equation, a module of `Dynamics.StateEquation` whose
+#! couplings are the connections above.
+module Spm : Dynamics.StateEquation
+    export family Coupling[State : Nat, Input : Nat] : Type = Connections[State, Input]
+    export define rate[State : Nat, Input : Nat](p : Coupling[State, Input], state : Real[Fin State], input : Real[Fin Input]) : Real[Fin State] !{} =
+        let matrix <- effective_matrix[State, Input](p, state, input)
+        return matmul(matrix, state) + matmul(p.drive, input) / 16.0
+
 define neural_rates[Region : Nat, Input : Nat](
     p : Connections[Region, Input], state : Real[Fin Region], input : Real[Fin Input],
 ) : Real[Fin Region] !{} =
-    let matrix <- effective_matrix[Region, Input](p, state, input)
-    return matmul(matrix, state) + matmul(p.drive, input) / 16.0
+    Spm.rate[Region, Input](p, state, input)
 
 module RegionalVascular = V.Compose(Coupling.FlowInducing, Balloon.Windkessel, Readout.RevisedReadout)
 

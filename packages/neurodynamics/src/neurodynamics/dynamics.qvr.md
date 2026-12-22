@@ -166,10 +166,11 @@ define linear_restricts(z0 : Int, z1 : Int, u : Int, a : Int, b : Int, c : Int, 
     let p : Linear.Coupling[2, 1] = {dynamics = [[real(a), real(b)], [real(c), real(d)]], drive = [[real(a - d)], [real(b + c)]]}
     let q <- LinearInBilinear.restrict[2, 1](p)
     let extended <- Bilinear.rate[2, 1](q, state, input)
-    let base <- Linear.rate[2, 1](p, state, input)
-    return extended[0] == base[0] && extended[1] == base[1]
+    let first = a * z0 + b * z1 + (a - d) * u
+    let second = c * z0 + d * z1 + (b + c) * u
+    return extended[0] == real(first) && extended[1] == real(second)
 
-property "restricting the bilinear model to the linear one preserves the rate" [cases=100, seed=59, size=6] forall (z0 : Int, z1 : Int, u : Int, a : Int, b : Int, c : Int, d : Int) =
+property "the bilinear model restricted to the linear one gives the linear rate written out entrywise" [cases=100, seed=59, size=6] forall (z0 : Int, z1 : Int, u : Int, a : Int, b : Int, c : Int, d : Int) =
     expect linear_restricts(z0, z1, u, a, b, c, d)
 
 define bilinear_restricts(z0 : Int, z1 : Int, u : Int, a : Int, b : Int, c : Int, d : Int) : Bool !{} =
@@ -178,10 +179,11 @@ define bilinear_restricts(z0 : Int, z1 : Int, u : Int, a : Int, b : Int, c : Int
     let p : Bilinear.Coupling[2, 1] = {dynamics = [[real(a), real(b)], [real(c), real(d)]], drive = [[real(a - d)], [real(b + c)]], input_changes = [[[real(b), 0.0], [real(u), real(a)]]]}
     let q <- BilinearInNonlinear.restrict[2, 1](p)
     let extended <- Nonlinear.rate[2, 1](q, state, input)
-    let base <- Bilinear.rate[2, 1](p, state, input)
-    return extended[0] == base[0] && extended[1] == base[1]
+    let first = a * z0 + b * z1 + (a - d) * u + u * b * z0
+    let second = c * z0 + d * z1 + (b + c) * u + u * (u * z0 + a * z1)
+    return extended[0] == real(first) && extended[1] == real(second)
 
-property "restricting the nonlinear model to the bilinear one preserves the rate" [cases=100, seed=61, size=6] forall (z0 : Int, z1 : Int, u : Int, a : Int, b : Int, c : Int, d : Int) =
+property "the nonlinear model restricted to the bilinear one gives the bilinear rate written out entrywise" [cases=100, seed=61, size=6] forall (z0 : Int, z1 : Int, u : Int, a : Int, b : Int, c : Int, d : Int) =
     expect bilinear_restricts(z0, z1, u, a, b, c, d)
 ```
 

@@ -28,10 +28,11 @@ The final term is needed whenever observation ends at a fixed time, since the ab
 [`chronometry.races`](https://github.com/quivers-dev/timeseries/blob/main/packages/chronometry/src/chronometry/races.qvr.md) scores a race among processes with other distributions of finishing times.
 
 ```qvr
+import reading as R
 import std.data as D
 import std.math as M
 
-instance random : Random
+export instance random : Random
 
 define valid_rates[Event : Nat](rates : Real[Fin Event], total : Real) : Bool !{} =
     let finite <- M.finite(total)
@@ -51,8 +52,7 @@ export define jump_score[Event : Nat](
 ) : Real !{} =
     let possible <- jump_possible[Event](rates, elapsed, event)
     if possible then
-        let total = sum(rates)
-        let run <- steps_weight[Event, 1]([total], [rates / total], [elapsed], [event])
+        let run <- steps_weight[Event, 1]([rates], [elapsed], [event])
         return run[1]
     else
         let infinity <- M.inf()
@@ -84,11 +84,8 @@ export define wait_score[Event : Nat](rates : Real[Fin Event], elapsed : Real) :
     let valid <- valid_rates[Event](rates, total)
     let timed <- M.finite(elapsed)
     if valid && timed && elapsed >= 0.0 then
-        if total > 0.0 then
-            let run <- holding_weight(total, elapsed)
-            return run[1]
-        else
-            return 0.0
+        let run <- path_weight[Event, 0](for i : Fin 0, k : Fin Event. 0.0, for i : Fin 0. 0.0, for i : Fin 0. 0, rates, elapsed)
+        return run[1]
     else
         let infinity <- M.inf()
         return -infinity
@@ -100,49 +97,57 @@ export define path_score[Event : Nat, Step : Nat](
     steps : (PathStep[Event])[Fin Step], terminal_rates : Real[Fin Event], terminal_elapsed : Real,
 ) : Real !{} =
     let checked <- traverse(steps, step -> step_possible(step))
-    let terminal <- wait_score[Event](terminal_rates, terminal_elapsed)
-    if sum(real(checked)) < real(length(steps)) then
+    let terminal_total = sum(terminal_rates)
+    let terminal_valid <- valid_rates[Event](terminal_rates, terminal_total)
+    let terminal_timed <- M.finite(terminal_elapsed)
+    if sum(real(checked)) < real(length(steps)) || terminal_valid == false || terminal_timed == false || terminal_elapsed < 0.0 then
         let infinity <- M.inf()
         return -infinity
     else
         let rates = map(steps, step -> step.rates)
-        let totals = sum(rates, axis=1)
-        let chances = rates / for i : Fin Step, k : Fin Event. totals[i]
         let waits = map(steps, step -> step.jump.elapsed)
         let events = map(steps, step -> step.jump.event)
-        let run <- steps_weight[Event, Step](totals, chances, waits, events)
-        return run[1] + terminal
+        let run <- path_weight[Event, Step](rates, waits, events, terminal_rates, terminal_elapsed)
+        return run[1]
 ```
 
 ```qvr
 object Interval : FinSet 1
 
-handler weigh[A : Type] for Score : A -> A * Real with (total : Real) [coverage=total, forwards=none, implementation=authored]
-    return x =>
-        return (x, total)
-    add(w : LogWeight) resumes 1 =>
-        resume() with (total + weight_value(w))
-
 export program jump_steps[Event : Nat, Step : Nat](
-    totals : Real[Fin Step], chances : Real[Fin Step, Fin Event], waits : Real[Fin Step], events : Int[Fin Step],
+    rates : Real[Fin Step, Fin Event], waits : Real[Fin Step], events : Int[Fin Step],
 ) : Step -> Step
+    let totals = sum(rates, axis=1)
+    let chances = normalize(rates, axis=1)
     observe waits : Step <- Exponential(rate=totals)
     observe events : Step <- Categorical(probs=chances)
     return waits
 
-export program holding(total : Real, wait : Real) : Interval -> Interval
-    observe wait <- Exponential(rate=total) [cens=1]
-    return wait
+#! The final interval ends without an event, so its wait is right-censored.
+#! A clock of total rate R outlasts w exactly when a clock of unit rate
+#! outlasts R w, so the wait is observed on that scale, where R may be zero.
+export program jump_path[Event : Nat, Step : Nat](
+    rates : Real[Fin Step, Fin Event], waits : Real[Fin Step], events : Int[Fin Step],
+    terminal_rates : Real[Fin Event], final_wait : Real,
+) : Interval -> Interval
+    let steps <- program jump_steps[Event, Step](rates, waits, events)
+    let terminal_total = sum(terminal_rates)
+    let exposure = terminal_total * final_wait
+    observe exposure <- Exponential(rate=1.0) [cens=1]
+    return final_wait
 
 define steps_weight[Event : Nat, Step : Nat](
-    totals : Real[Fin Step], chances : Real[Fin Step, Fin Event], waits : Real[Fin Step], events : Int[Fin Step],
+    rates : Real[Fin Step, Fin Event], waits : Real[Fin Step], events : Int[Fin Step],
 ) : Real[Fin Step] * Real !{} =
-    handle score with weigh[Real[Fin Step]](0.0) in
-        jump_steps[Event, Step](totals, chances, waits, events)
+    handle score with R.weigh[Real[Fin Step]](0.0) in
+        jump_steps[Event, Step](rates, waits, events)
 
-define holding_weight(total : Real, wait : Real) : Real * Real !{} =
-    handle score with weigh[Real](0.0) in
-        holding(total, wait)
+define path_weight[Event : Nat, Step : Nat](
+    rates : Real[Fin Step, Fin Event], waits : Real[Fin Step], events : Int[Fin Step],
+    terminal_rates : Real[Fin Event], final_wait : Real,
+) : Real * Real !{} =
+    handle score with R.weigh[Real](0.0) in
+        jump_path[Event, Step](rates, waits, events, terminal_rates, final_wait)
 ```
 
 ## Examples

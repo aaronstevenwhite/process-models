@@ -21,8 +21,9 @@ import std.quadrature as Q
 export define lagged[Region : Nat, Lag : Nat](
     values : Real[Fin Region], segment : Int[Fin Region],
 ) : Real[Fin Region, Fin Lag] !{} =
-    let breaks = for i : Fin Region, k : Fin Lag. sum(for m : Fin Lag. real(int(m) <= int(k) && segment[max(0, int(i) - int(m))] != segment[i]))
-    return for i : Fin Region, k : Fin Lag. select(int(i) >= int(k) && breaks[i, k] == 0.0, values[max(0, int(i) - int(k))], 0.0)
+    let changes = for i : Fin Region. select(int(i) > 0, real(segment[max(0, int(i) - 1)] != segment[i]), 0.0)
+    let boundaries = cumsum(changes)
+    return for i : Fin Region, k : Fin Lag. select(int(i) >= int(k) && boundaries[max(0, int(i) - int(k))] == boundaries[i], values[max(0, int(i) - int(k))], 0.0)
 ```
 
 ## Averaging over readers

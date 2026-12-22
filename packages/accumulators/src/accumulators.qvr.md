@@ -35,22 +35,6 @@ export family Boundary : Type
 
 export record Diffusion {boundary : Real, delay : Real, bias : Real, drift : Real}
 
-object Trial : FinSet 1
-
-handler weigh[A : Type] for Score : A -> A * Real with (total : Real) [coverage=total, forwards=none, implementation=authored]
-    return x =>
-        return (x, total)
-    add(w : LogWeight) resumes 1 =>
-        resume() with (total + weight_value(w))
-
-export program diffusion_choice(boundary : Real, delay : Real, bias : Real, drift : Real, signed_time : Real) : Trial -> Trial
-    observe signed_time <- Wiener(boundary=boundary, ndt=delay, bias=bias, drift=drift)
-    return signed_time
-
-define diffusion_weight(p : Diffusion, signed_time : Real) : Real * Real !{} =
-    handle score with weigh[Real](0.0) in
-        diffusion_choice(p.boundary, p.delay, p.bias, p.drift, signed_time)
-
 export define wiener_score(p : Diffusion, side : Boundary, time : Real) : D.Result[O.Problem, Real] !{} =
     let boundary <- C.positive(p.boundary)
     let delay <- M.finite(p.delay)
@@ -61,13 +45,12 @@ export define wiener_score(p : Diffusion, side : Boundary, time : Real) : D.Resu
             return D.Err(O.InvalidObservation)
         else
             if time > p.delay then
+                let law = Wiener(boundary=p.boundary, ndt=p.delay, bias=p.bias, drift=p.drift)
                 case side
                     Lower =>
-                        let run <- diffusion_weight(p, -time)
-                        return D.Ok(run[1])
+                        return D.Ok(weight_value(log_prob(law, -time)))
                     Upper =>
-                        let run <- diffusion_weight(p, time)
-                        return D.Ok(run[1])
+                        return D.Ok(weight_value(log_prob(law, time)))
             else
                 let infinity <- M.inf()
                 return D.Ok(-infinity)
@@ -121,10 +104,7 @@ define fixed_start(margin : Real, drift : Real, scale : Real, elapsed : Real) : 
     let z = (rate - drift) / scale
     let cumulative <- normal_tail(z)
     let probability <- normal_density(z)
-    if probability == 0.0 then
-        return {density = 0.0, cumulative = cumulative}
-    else
-        return {density = probability * (rate / elapsed) / scale, cumulative = cumulative}
+    return {density = select(probability == 0.0, 0.0, probability * (rate / elapsed) / scale), cumulative = cumulative}
 
 define narrow_start(p : Ballistic, elapsed : Real) : Passage !{} =
     let rule = gauss_legendre(size=3)
@@ -134,53 +114,71 @@ define narrow_start(p : Ballistic, elapsed : Real) : Passage !{} =
     let cumulative = map(passages, passage -> passage.cumulative)
     return {density = 0.5 * sum(rule.weights * densities), cumulative = 0.5 * sum(rule.weights * cumulative)}
 
+#! A positive finite time at which every case below can be evaluated, so
+#! that each case is computed and the one that applies is selected. This
+#! lets the law be evaluated at a whole plate of times at once.
+define clock_time(elapsed : Real) : Real !{} =
+    let finite <- M.finite(elapsed)
+    return select(elapsed > 0.0, select(finite, elapsed, 1.0), 1.0)
+
+define ranged_start(p : Ballistic, elapsed : Real) : Passage !{} =
+    let upper = (p.threshold / elapsed - p.drift) / p.drift_sd
+    let lower = ((p.threshold - p.start_range) / elapsed - p.drift) / p.drift_sd
+    let earlier <- normal_tail(lower)
+    let later <- normal_tail(upper)
+    let width = (p.start_range / elapsed) / p.drift_sd
+    let narrow <- narrow_start(p, elapsed)
+    let lower_density <- normal_density(lower)
+    let upper_density <- normal_density(upper)
+    let delta = lower_density - upper_density
+    let diff = earlier - later
+    let span = select(width < 1e-3, 1.0, width)
+    let range = select(p.start_range == 0.0, 1.0, p.start_range)
+    let closed_cumulative = min(1.0, max(0.0, later + (delta - lower * diff) / span))
+    let closed_density = max(0.0, (p.drift * diff + p.drift_sd * delta) / range)
+    let flat = real(earlier == 0.0) + real(later == 1.0) > 0.0
+    let density = select(flat, 0.0, select(width < 1e-3, narrow.density, closed_density))
+    let cumulative = select(flat, later, select(width < 1e-3, narrow.cumulative, closed_cumulative))
+    return {density = density, cumulative = cumulative}
+
 define at_passage(p : Ballistic, elapsed : Real) : Passage !{} =
-    if elapsed <= 0.0 then
-        return {density = 0.0, cumulative = 0.0}
-    else
-        let finite <- M.finite(elapsed)
-        if not finite then
-            let eventual <- normal_tail(-p.drift / p.drift_sd)
-            return {density = 0.0, cumulative = eventual}
-        else
-            let upper = (p.threshold / elapsed - p.drift) / p.drift_sd
-            if p.start_range == 0.0 then
-                fixed_start(p.threshold, p.drift, p.drift_sd, elapsed)
-            else
-                let lower = ((p.threshold - p.start_range) / elapsed - p.drift) / p.drift_sd
-                let earlier <- normal_tail(lower)
-                let later <- normal_tail(upper)
-                if earlier == 0.0 || later == 1.0 then
-                    return {density = 0.0, cumulative = later}
-                else
-                    let width = (p.start_range / elapsed) / p.drift_sd
-                    if width < 1e-3 then
-                        narrow_start(p, elapsed)
-                    else
-                        let lower_density <- normal_density(lower)
-                        let upper_density <- normal_density(upper)
-                        let delta = lower_density - upper_density
-                        let diff = earlier - later
-                        let cumulative = later + (delta - lower * diff) / width
-                        let density = (p.drift * diff + p.drift_sd * delta) / p.start_range
-                        return {density = max(0.0, density), cumulative = min(1.0, max(0.0, cumulative))}
+    let finite <- M.finite(elapsed)
+    let clock <- clock_time(elapsed)
+    let eventual <- normal_tail(-p.drift / p.drift_sd)
+    let fixed <- fixed_start(p.threshold, p.drift, p.drift_sd, clock)
+    let ranged <- ranged_start(p, clock)
+    let density = select(p.start_range == 0.0, fixed.density, ranged.density)
+    let cumulative = select(p.start_range == 0.0, fixed.cumulative, ranged.cumulative)
+    let timed_density = select(finite, density, 0.0)
+    let timed_cumulative = select(finite, cumulative, eventual)
+    return {density = select(elapsed <= 0.0, 0.0, timed_density), cumulative = select(elapsed <= 0.0, 0.0, timed_cumulative)}
 
 export define ballistic_passage(p : Ballistic, elapsed : Real) : D.Result[O.Problem, Passage] !{} =
     let valid <- ballistic_valid(p)
     if not valid then
         return D.Err(O.InvalidParameters)
     else
-        if elapsed >= 0.0 then
+        if elapsed > 0.0 then
             let evaluated <- at_passage(p, elapsed)
             return D.Ok(evaluated)
         else
-            return D.Err(O.InvalidObservation)
+            if elapsed == 0.0 then
+                return D.Ok({density = 0.0, cumulative = 0.0})
+            else
+                return D.Err(O.InvalidObservation)
 ```
 
 ```qvr
-instance random : Random
+export instance random : Random
 
-export distribution BallisticFinish(threshold : Real, start_range : Real, drift : Real, drift_sd : Real) : Real
+#! The finishing time of one accumulator, a law on the extended half line
+#! (0, +inf]. Its density integrates to Phi(v/s), the probability of a
+#! positive rate, and the remaining mass Phi(-v/s) is an atom at +inf, which
+#! `sample` returns and `log_ccdf` counts at every finite time. A declaration
+#! cannot state the atom, so `check_declared_family`, which expects a
+#! normalized law, passes only where the atom is negligible (v/s = 10) and
+#! says nothing about it there; the tests below check the law at v/s = 1.
+export distribution BallisticFinish(threshold : Real, start_range : Real, drift : Real, drift_sd : Real) [support=positive] : Real
     define log_density(elapsed : Real) : Real !{} =
         let p : Ballistic = {threshold = threshold, start_range = start_range, drift = drift, drift_sd = drift_sd}
         let passage <- at_passage(p, elapsed)
@@ -195,10 +193,7 @@ export distribution BallisticFinish(threshold : Real, start_range : Real, drift 
     define sample() : Real !{random} =
         let start <- perform random.sample[Real](site("start"), Uniform(low=0.0, high=1.0))
         let rate <- perform random.sample[Real](site("rate"), Normal(loc=drift, scale=drift_sd))
-        if rate > 0.0 then
-            return (threshold - start_range * start) / rate
-        else
-            M.inf()
+        finish_time(threshold, start_range, start, rate)
 
 export module BallisticClock : C.LatencyLaw
     export family Params : Type = Ballistic
@@ -227,6 +222,12 @@ The score reports the first of the following problems that applies.
 A response no later than the delay is not an error. It has density zero, and its score is $-\infty$. A deadline no later than the delay has a score of zero, since no accumulator can have finished by then.
 
 ```qvr
+handler weigh[A : Type] for Score : A -> A * Real with (total : Real) [coverage=total, forwards=none, implementation=authored]
+    return x =>
+        return (x, total)
+    add(w : LogWeight) resumes 1 =>
+        resume() with (total + weight_value(w))
+
 export program ballistic_race[Clock : Nat](
     thresholds : Real[Fin Clock], start_ranges : Real[Fin Clock], drifts : Real[Fin Clock], spreads : Real[Fin Clock],
     elapsed : Real[Fin Clock], status : Int[Fin Clock],
@@ -243,6 +244,39 @@ define race_weight[Clock : Nat](clocks : Ballistic[Fin Clock], elapsed : Real, w
     let status = for i : Fin Clock. select(int(i) == winner, 0, 1)
     handle score with weigh[Real[Fin Clock]](0.0) in
         ballistic_race[Clock](thresholds, start_ranges, drifts, spreads, times, status)
+
+#! The mechanism that `BallisticFinish` describes: each clock starts at a
+#! uniform point below its threshold and rises at a normal rate. The first to
+#! arrive wins, unless the deadline comes first.
+export program ballistic_outcome[Clock : Nat](
+    thresholds : Real[Fin Clock], start_ranges : Real[Fin Clock], drifts : Real[Fin Clock], spreads : Real[Fin Clock],
+    delay : Real, deadline : Real,
+) : Clock -> Clock
+    let start : Clock <- sample Uniform(low=0.0, high=1.0)
+    let standard : Clock <- sample Normal(loc=0.0, scale=1.0)
+    let finish <- finish_times(thresholds, start_ranges, start, drifts + spreads * standard)
+    let seen <- first_finish(finish, delay, deadline)
+    return seen
+
+#! The time at which an accumulator that starts at `start_range * start`
+#! and rises at `rate` reaches `threshold`; never if the rate is not
+#! positive. `BallisticFinish.sample` and the generative race both use it.
+define finish_time(threshold : Real, start_range : Real, start : Real, rate : Real) : Real !{} =
+    let never <- M.inf()
+    let positive = rate > 0.0
+    return select(positive, (threshold - start_range * start) / select(positive, rate, 1.0), never)
+
+define finish_times[Clock : Nat](
+    thresholds : Real[Fin Clock], start_ranges : Real[Fin Clock], start : Real[Fin Clock], rates : Real[Fin Clock],
+) : Real[Fin Clock] !{} =
+    traverse(for k : Fin Clock. k, k -> finish_time(thresholds[k], start_ranges[k], start[k], rates[k]))
+
+define first_finish[Clock : Nat](finish : Real[Fin Clock], delay : Real, deadline : Real) : R.Record !{} =
+    let time = min(finish) + delay
+    if time <= deadline then
+        return R.Finish(argmin(finish), time)
+    else
+        return R.Deadline(deadline)
 
 define race_score[Clock : Nat](clocks : Ballistic[Fin Clock], elapsed : Real, winner : Int) : D.Result[O.Problem, Real] !{} =
     let checked <- traverse(clocks, clock -> ballistic_valid(clock))
@@ -295,102 +329,97 @@ define log_integral_scale(x : Real) : Real !{} =
     return log(r) - log(x + r)
 
 define log_integrated_cdf(z : Real) : Real !{} =
-    if z <= -5.0 then
-        let scale <- log_integral_scale(-z)
-        return (-0.5 * z) * z - 0.9189385332046727 + scale
-    else
-        let density <- normal_density(z)
-        let cdf <- normal_tail(-z)
-        return log(density + z * cdf)
+    let tail = z <= -5.0
+    let scale <- log_integral_scale(select(tail, -z, 5.0))
+    let density <- normal_density(z)
+    let cdf <- normal_tail(-z)
+    return select(tail, (-0.5 * z) * z - 0.9189385332046727 + scale, log(select(tail, 1.0, density + z * cdf)))
 
-define log_start_survival(upper : Real, width : Real) : Real !{} =
-    if width * (1.0 + abs(upper)) < 1e-3 then
-        let rule = gauss_legendre(size=3)
-        let nodes = upper - 0.5 * (1.0 - rule.nodes) * width
-        let terms = map(nodes, z -> log_ndtr(z)) + log(0.5 * rule.weights)
-        return fold(terms, log(0.0), acc -> term -> log_add(acc, term))
-    else
-        if upper <= -5.0 then
-            let x = -upper
-            let high_scale <- log_integral_scale(x)
-            let low_scale <- log_integral_scale(x + width)
-            let log_ratio = low_scale - high_scale - width * (x + 0.5 * width)
-            return (-0.5 * x) * x - 0.9189385332046727 + high_scale + log1mexp(log_ratio) - log(width)
-        else
-            let high <- log_integrated_cdf(upper)
-            let low <- log_integrated_cdf(upper - width)
-            return high + log1mexp(low - high) - log(width)
+#! A value at which an unselected case can be evaluated: NaN, which no
+#! selected case receives, is replaced by zero where `used` is false.
+define defined(value : Real, used : Bool) : Real !{} =
+    return select(used, value, select(value == value, value, 0.0))
+
+#! `used` says whether the caller selects the result. Where it does not, the
+#! arguments of `log1mexp` are replaced by -1.
+define log_start_survival(upper : Real, width : Real, used : Bool) : Real !{} =
+    let rule = gauss_legendre(size=3)
+    let nodes = upper - 0.5 * (1.0 - rule.nodes) * width
+    let small = width * (1.0 + abs(upper)) < 1e-3
+    let narrow_used = real(used) * real(small) > 0.0
+    let points = select(narrow_used, nodes, select(nodes == nodes, nodes, 0.0))
+    let narrow = logsumexp(log_ndtr(points) + log(0.5 * rule.weights))
+    let far = upper <= -5.0
+    let distant_used = real(used) * real(not small) * real(far) > 0.0
+    let near_used = real(used) * real(not small) * real(not far) > 0.0
+    let span = select(width > 0.0, width, 1.0)
+    let x = select(far, -upper, 5.0)
+    let high_scale <- log_integral_scale(x)
+    let low_scale <- log_integral_scale(x + span)
+    let log_ratio = low_scale - high_scale - span * (x + 0.5 * span)
+    let distant = (-0.5 * x) * x - 0.9189385332046727 + high_scale + log1mexp(select(distant_used, log_ratio, -1.0)) - log(span)
+    let high <- log_integrated_cdf(upper)
+    let low <- log_integrated_cdf(upper - width)
+    let near = high + log1mexp(select(near_used, low - high, -1.0)) - log(span)
+    return select(small, narrow, select(far, distant, near))
 
 define standardized_margin(margin : Real, elapsed : Real, drift : Real, scale : Real) : Real !{} =
     let rate = margin / elapsed
     let rate_finite <- M.finite(rate)
-    if rate_finite then
-        let centered = rate - drift
-        let centered_finite <- M.finite(centered)
-        if centered_finite then
-            return centered / scale
-        else
-            return rate / scale - drift / scale
-    else
-        let shift = elapsed * drift
-        let spread = elapsed * scale
-        let centered = margin - shift
-        let centered_finite <- M.finite(centered)
-        if centered_finite then
-            return centered / spread
-        else
-            return margin / spread - shift / spread
+    let centered_rate = rate - drift
+    let centered_rate_finite <- M.finite(centered_rate)
+    let shift = elapsed * drift
+    let spread = select(rate_finite, 1.0, elapsed * scale)
+    let centered = margin - shift
+    let centered_finite <- M.finite(centered)
+    let by_rate = select(centered_rate_finite, centered_rate / scale, rate / scale - drift / scale)
+    let by_time = select(centered_finite, centered / spread, margin / spread - shift / spread)
+    return select(rate_finite, by_rate, by_time)
 
 #! With a positive infinite standardized upper bound, the width of the
 #! normal transition is below resolution on the scale of start positions.
+#! Where that bound is finite the result is not used, and the arguments of
+#! the logarithms are replaced by one.
 define log_uniform_survival(p : Ballistic, elapsed : Real) : Real !{} =
-    if p.drift <= 0.0 then
-        return 0.0
-    else
-        let rate = p.threshold / elapsed
-        let finite <- M.finite(rate)
-        if finite then
-            return min(0.0, log(rate - p.drift) + log(elapsed) - log(p.start_range))
-        else
-            return min(0.0, log(p.threshold - elapsed * p.drift) - log(p.start_range))
+    let rate = p.threshold / elapsed
+    let finite <- M.finite(rate)
+    let excess = rate - p.drift
+    let remaining = p.threshold - elapsed * p.drift
+    let by_rate = min(0.0, log(select(excess > 0.0, excess, 1.0)) + log(elapsed) - log(p.start_range))
+    let by_time = min(0.0, log(select(remaining > 0.0, remaining, 1.0)) - log(p.start_range))
+    return select(p.drift <= 0.0, 0.0, select(finite, by_rate, by_time))
 
+#! Every case is computed at a usable time and the one that applies is
+#! selected, as in `at_passage`.
 define log_survival(p : Ballistic, elapsed : Real) : Real !{} =
-    if elapsed <= 0.0 then
-        return 0.0
-    else
-        let finite <- M.finite(elapsed)
-        if not finite then
-            return log_ndtr(-p.drift / p.drift_sd)
-        else
-            let upper <- standardized_margin(p.threshold, elapsed, p.drift, p.drift_sd)
-            if p.start_range == 0.0 then
-                return log_ndtr(upper)
-            else
-                let upper_finite <- M.finite(upper)
-                if not upper_finite then
-                    if upper < 0.0 then
-                        return upper
-                    else
-                        log_uniform_survival(p, elapsed)
-                else
-                    let width <- standardized_margin(p.start_range, elapsed, 0.0, p.drift_sd)
-                    let width_finite <- M.finite(width)
-                    if not width_finite then
-                        let high <- log_integrated_cdf(upper)
-                        return high - log(p.start_range) + log(elapsed) + log(p.drift_sd)
-                    else
-                        let rate_finite <- M.finite(p.threshold / elapsed)
-                        if rate_finite then
-                            let passage <- at_passage(p, elapsed)
-                            if passage.cumulative <= 0.5 then
-                                return log1p(-passage.cumulative)
-                            else
-                                log_start_survival(upper, width)
-                        else
-                            if upper - width > 8.0 then
-                                return log_ndtr(upper - width)
-                            else
-                                log_start_survival(upper, width)
+    let finite <- M.finite(elapsed)
+    let clock <- clock_time(elapsed)
+    let eventual = log_ndtr(-p.drift / p.drift_sd)
+    let upper <- standardized_margin(p.threshold, clock, p.drift, p.drift_sd)
+    let upper_finite <- M.finite(upper)
+    let uniform <- log_uniform_survival(p, clock)
+    let width <- standardized_margin(p.start_range, clock, 0.0, p.drift_sd)
+    let width_finite <- M.finite(width)
+    let high <- log_integrated_cdf(upper)
+    let wide = high - log(p.start_range) + log(clock) + log(p.drift_sd)
+    let rate_finite <- M.finite(p.threshold / clock)
+    let passage <- at_passage(p, clock)
+    let integrating = select(rate_finite, real(passage.cumulative > 0.5), real(upper - width <= 8.0))
+    let used = real(elapsed > 0.0) * real(finite) * real(p.start_range != 0.0) * real(upper_finite) * real(width_finite) * integrating > 0.0
+    let integrated <- log_start_survival(upper, width, used)
+    let complement = log1p(select(passage.cumulative <= 0.5, -passage.cumulative, 0.0))
+    let by_complement = select(passage.cumulative <= 0.5, complement, integrated)
+    let tail_used = real(elapsed > 0.0) * real(finite) * real(p.start_range != 0.0) * real(upper_finite) * real(width_finite) * real(not rate_finite) * real(upper - width > 8.0) > 0.0
+    let tail_bound <- defined(upper - width, tail_used)
+    let by_tail = select(upper - width > 8.0, log_ndtr(tail_bound), integrated)
+    let resolved = select(rate_finite, by_complement, by_tail)
+    let bounded = select(width_finite, resolved, wide)
+    let overflowed = select(upper < 0.0, upper, uniform)
+    let ranged = select(upper_finite, bounded, overflowed)
+    let fixed_used = real(elapsed > 0.0) * real(finite) * real(p.start_range == 0.0) > 0.0
+    let fixed_bound <- defined(upper, fixed_used)
+    let started = select(p.start_range == 0.0, log_ndtr(fixed_bound), ranged)
+    return select(elapsed <= 0.0, 0.0, select(finite, started, eventual))
 ```
 
 ## Examples
@@ -661,19 +690,143 @@ define latency_law() : Bool !{} =
 test "the ballistic clock is a latency law whose density and tails are the passage law's" [numbers=float64] =
     expect latency_law()
 
-define wiener_law() : Bool !{} =
-    let params : Diffusion = {boundary = 1.5, delay = 0.2, bias = 0.3, drift = 0.8}
-    let law = Wiener(boundary=1.5, ndt=0.2, bias=0.3, drift=0.8)
-    let lower <- wiener_score(params, Lower, 0.6)
-    let upper <- wiener_score(params, Upper, 0.6)
-    case (lower, upper)
-        (D.Ok(a), D.Ok(b)) =>
-            return a == weight_value(log_prob(law, -0.6)) && b == weight_value(log_prob(law, 0.6))
-        _ =>
-            return false
+object Draws : FinSet 4000
 
-test "the diffusion program's weight is the Wiener density of the signed latency" [numbers=float64] =
-    expect wiener_law()
+program finish_frequency(threshold : Real, start_range : Real, drift : Real, drift_sd : Real, cut : Real) : Draws -> Draws
+    let start : Draws <- sample Uniform(low=0.0, high=1.0)
+    let standard : Draws <- sample Normal(loc=0.0, scale=1.0)
+    let finish <- finish_times(threshold + 0.0 * start, start_range + 0.0 * start, start, drift + drift_sd * standard)
+    let below = mean(real(finish <= cut))
+    return below
+
+test "seeded runs of the mechanism finish by a time as often as the passage law says" [numbers=float64, seed=11] =
+    expect finish_frequency(1.0, 0.5, 1.0, 1.0, 0.5) == 0.31562680981374647 within 0.03
+
+test "seeded runs of the mechanism never finish with the probability of a rate that is not positive" [numbers=float64, seed=13] =
+    expect finish_frequency(1.0, 0.5, 1.0, 1.0, 1e300) == 0.8413447460685429 within 0.03
+
+object Once : FinSet 1
+
+program one_finish(threshold : Real, start_range : Real, drift : Real, drift_sd : Real) : Once -> Once
+    let finish <- sample BallisticFinish(threshold=threshold, start_range=start_range, drift=drift, drift_sd=drift_sd)
+    return finish
+
+test "a seeded draw of the passage law with a fixed start and a nearly fixed rate is the threshold over the rate" [numbers=float64, seed=7] =
+    expect one_finish(1.0, 0.0, 2.0, 1e-9) == 0.5 within 1e-8
+
+test "a seeded draw of the passage law with a negative rate never finishes" [numbers=float64, seed=7] =
+    expect one_finish(1.0, 0.5, -2.0, 1e-9) > 1e300
+
+#! BallisticFinish is a defective law on (0, +inf): its density integrates to
+#! Phi(v/s) and the rest, Phi(-v/s), is an atom at +inf. At v/s = 1 the atom
+#! is 0.15865525393145705, so the tests below check the law as that; the
+#! pinned Phi(1) and Phi(-1) are recomputed in `checks/test_reference_values.py`. The density is
+#! integrated over t = u / (1 - u) by 64-point Gauss-Legendre quadrature in u,
+#! whose error at these parameters is below 1e-12.
+define finish_density(clock : Ballistic, elapsed : Real) : Real !{} =
+    let law = BallisticFinish(threshold=clock.threshold, start_range=clock.start_range, drift=clock.drift, drift_sd=clock.drift_sd)
+    return exp(weight_value(log_prob(law, elapsed)))
+
+define finished_mass(threshold : Real, start_range : Real, drift : Real, drift_sd : Real) : Real !{} =
+    let clock : Ballistic = {threshold = threshold, start_range = start_range, drift = drift, drift_sd = drift_sd}
+    let rule = gauss_legendre(size=64)
+    let u = 0.5 * (1.0 + rule.nodes)
+    let times = u / (1.0 - u)
+    let densities <- traverse(times, time -> finish_density(clock, time))
+    return 0.5 * sum(rule.weights * densities / ((1.0 - u) * (1.0 - u)))
+
+test "the passage density integrates to the probability of a positive rate, leaving an atom at infinity" [numbers=float64] =
+    expect finished_mass(1.0, 0.5, 1.0, 1.0) == 0.8413447460685429 within 1e-10
+
+#! Each run draws 4000 starting points and rates from the families that
+#! `BallisticFinish.sample` draws from and takes their finishing times by
+#! `finish_time`, which the sampler returns. It counts the runs that never
+#! finish and the finishing runs below the quartiles of the law conditional
+#! on finishing. The quartiles 0.40398411541001156, 0.6221102666354464 and
+#! 1.131645818393079 are computed independently in
+#! `checks/test_reference_values.py`, and the first test ties them to the
+#! law's own distribution function. Each frequency must lie within four
+#! binomial standard deviations of its probability.
+program finish_fraction(which : Int) : Draws -> Draws
+    let start : Draws <- sample Uniform(low=0.0, high=1.0)
+    let standard : Draws <- sample Normal(loc=0.0, scale=1.0)
+    let finish <- finish_times(1.0 + 0.0 * start, 0.5 + 0.0 * start, start, 1.0 + standard)
+    let finite = real(finish < 1e300)
+    let counts = [sum(1.0 - finite), sum(finite), sum(finite * real(finish <= 0.40398411541001156)), sum(finite * real(finish <= 0.6221102666354464)), sum(finite * real(finish <= 1.131645818393079))]
+    let base = select(which == 0, 4000.0, counts[1])
+    let fraction = counts[which] / base
+    return fraction
+
+define conditional_quartiles() : Bool !{} =
+    let tail <- normal_tail(1.0)
+    let finished = 1.0 - tail
+    let first <- BallisticFinish.log_cdf(1.0, 0.5, 1.0, 1.0, 0.40398411541001156)
+    let second <- BallisticFinish.log_cdf(1.0, 0.5, 1.0, 1.0, 0.6221102666354464)
+    let third <- BallisticFinish.log_cdf(1.0, 0.5, 1.0, 1.0, 1.131645818393079)
+    return abs(exp(first) / finished - 0.25) < 1e-12 && abs(exp(second) / finished - 0.5) < 1e-12 && abs(exp(third) / finished - 0.75) < 1e-12
+
+test "the pinned times are the quartiles of the passage law conditional on finishing" [numbers=float64] =
+    expect conditional_quartiles()
+
+test "seeded runs of the sampler mechanism never finish as often as the atom at infinity" [numbers=float64, seed=31] =
+    expect finish_fraction(0) == 0.15865525393145705 within 0.024
+
+test "seeded finishing runs fall below the first conditional quartile a quarter of the time" [numbers=float64, seed=37] =
+    expect finish_fraction(2) == 0.25 within 0.03
+
+test "seeded finishing runs fall below the conditional median half of the time" [numbers=float64, seed=41] =
+    expect finish_fraction(3) == 0.5 within 0.035
+
+test "seeded finishing runs fall below the third conditional quartile three quarters of the time" [numbers=float64, seed=43] =
+    expect finish_fraction(4) == 0.75 within 0.03
+
+program race_frequency(cut : Real, winner : Int) : Draws -> Draws
+    let first_start : Draws <- sample Uniform(low=0.0, high=1.0)
+    let first_rate : Draws <- sample Normal(loc=1.0, scale=1.0)
+    let second_start : Draws <- sample Uniform(low=0.0, high=1.0)
+    let second_rate : Draws <- sample Normal(loc=0.6, scale=0.8)
+    let first <- finish_times(1.0 + 0.0 * first_start, 0.5 + 0.0 * first_start, first_start, first_rate)
+    let second <- finish_times(1.2 + 0.0 * second_start, 0.3 + 0.0 * second_start, second_start, second_rate)
+    let earliest = min(first, second)
+    let won = select(winner == 0, real(first < second), real(second < first))
+    let frequency = select(winner < 0, mean(real(earliest > cut)), mean(won * real(earliest <= cut)))
+    return frequency
+
+define finish_mass(winner : Int, cut : Real) : Real !{} =
+    let first : Ballistic = {threshold = 1.0, start_range = 0.5, drift = 1.0, drift_sd = 1.0}
+    let second : Ballistic = {threshold = 1.2, start_range = 0.3, drift = 0.6, drift_sd = 0.8}
+    let rule = gauss_legendre(size=20)
+    let times = 0.5 * cut * (1.0 + rule.nodes)
+    let densities <- traverse(times, time -> race_density(first, second, winner, time))
+    return 0.5 * cut * sum(rule.weights * densities)
+
+define race_density(first : Ballistic, second : Ballistic, winner : Int, time : Real) : Real !{} =
+    let scored <- ballistic_score[2]([first, second], 0.0, R.Finish(winner, time))
+    case scored
+        D.Ok(score) =>
+            return exp(score)
+        D.Err(_) =>
+            let nothing <- M.nan()
+            return nothing
+
+test "the generative race finishes by its deadline as often as the likelihood says" [numbers=float64, seed=17] =
+    expect race_frequency(0.5, -1) == 0.6614948632593977 within 0.04
+
+test "the generative race's first clock wins early as often as the likelihood says" [numbers=float64, seed=19] =
+    expect race_frequency(0.5, 0) == finish_mass(0, 0.5) within 0.04
+
+test "the generative race's second clock wins early as often as the likelihood says" [numbers=float64, seed=23] =
+    expect race_frequency(0.5, 1) == finish_mass(1, 0.5) within 0.04
+
+define outcome_valid(seen : R.Record) : Bool !{} =
+    case seen
+        R.Finish(winner, time) =>
+            return winner >= 0 && winner < 2 && time > 0.25
+        R.Deadline(time) =>
+            return time == 10.0
+
+test "one generative race reports a winner and a latency after the delay, or the deadline" [numbers=float64, seed=29] =
+    expect outcome_valid(ballistic_outcome([1.0, 1.2], [0.5, 0.3], [1.0, 0.6], [1.0, 0.8], 0.25, 10.0))
 ```
 
 ## References

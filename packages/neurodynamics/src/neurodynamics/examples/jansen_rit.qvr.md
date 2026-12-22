@@ -73,6 +73,40 @@ where
         column_rates(p, state, drive)
 ```
 
+```qvr
+object Column : FinSet 1
+
+#! A noisy drive: `noise` scales two independent white noises added to the
+#! stellate and pyramidal drives, which enter the column as `drive_rates`
+#! says. Row k of `innovations` holds the standard normal draws of step k.
+define column_path[Step : Nat, Time : Nat](
+    p : ColumnParameters, initial : ColumnState, times : Real[Fin Time],
+    drive : ColumnDrive, noise : ColumnDrive, innovations : Real[Fin Step, Fin 2],
+) : ColumnState[Fin Time] !{} =
+    return sdeint(field, intensity, initial, times, innovations, noise="general", additive=true)
+where
+    define field(time : Real, state : ColumnState) : ColumnState !{} =
+        column_rates(p, state, drive)
+    define intensity(time : Real, state : ColumnState) : ColumnState[Fin 2] !{} =
+        let stellate_noise : ColumnDrive = {stellate = noise.stellate, pyramidal = 0.0}
+        let pyramidal_noise : ColumnDrive = {stellate = 0.0, pyramidal = noise.pyramidal}
+        let stellate <- drive_rates(p, stellate_noise)
+        let pyramidal <- drive_rates(p, pyramidal_noise)
+        return [stellate, pyramidal]
+
+#! The mean square stellate potential over the second half of the times,
+#! along the path that `innovations` drive.
+define stellate_power[Step : Nat, Time : Nat](
+    p : ColumnParameters, initial : ColumnState, times : Real[Fin Time], drive : ColumnDrive, noise : ColumnDrive,
+    first : Real[Fin Step], second : Real[Fin Step],
+) : Real !{} =
+    let innovations = for k : Fin Step, j : Fin 2. select(j == 0, first[k], second[k])
+    let path <- column_path[Step, Time](p, initial, times, drive, noise, innovations)
+    let voltages = map(path, state -> state.stellate.voltage)
+    let later = for t : Fin Time. real(2 * int(t) >= length(times))
+    return sum(later * voltages * voltages) / sum(later)
+```
+
 ## Examples
 
 The first test checks the derivatives at a state where they can be computed by hand. It replaces the sigmoid of Table 1 with one whose midpoint is zero and whose slope is one, so that with all potentials at zero every population fires at exactly half its maximum of $5$. Each acceleration is then the product of gain, rate constant, and input. For the stellate cells, with $d_s = 3$, it is $3.25 \times 100 \times (135 \times 2.5 + 3) = 110662.5$.
@@ -146,6 +180,54 @@ where
 
 test "the column trajectory follows the external drive from its initial state" [numbers=float64] =
     expect trajectory_example()
+
+define disconnected() : ColumnParameters !{} =
+    let synapse : S.Synapse = {gain = 1.0, rate = 1.0}
+    let firing : S.Population = {maximum = 5.0, midpoint = 6.0, slope = 0.56}
+    return {excitatory = synapse, inhibitory = synapse, firing = firing, to_stellate = 0.0, from_stellate = 0.0, to_interneuron = 0.0, from_interneuron = 0.0}
+
+define rest() : ColumnState !{} =
+    let zero : S.FilterState = {voltage = 0.0, velocity = 0.0}
+    return {stellate = zero, pyramidal_excitation = zero, pyramidal_inhibition = zero, interneuron = zero}
+
+define one_step(z : Real) : Bool !{} =
+    let params <- disconnected()
+    let initial <- rest()
+    let drive : ColumnDrive = {stellate = 0.0, pyramidal = 0.0}
+    let noise : ColumnDrive = {stellate = 2.0, pyramidal = 3.0}
+    let path <- column_path[1, 2](params, initial, [0.0, 0.25], drive, noise, [[z, -z]])
+    let after = path[1]
+    return after.stellate.velocity == 2.0 * 0.5 * z && after.pyramidal_excitation.velocity == -3.0 * 0.5 * z && after.stellate.voltage == 0.0 && after.interneuron.velocity == 0.0
+
+test "one noisy step moves each driven velocity by its noise scale times the Brownian increment" [numbers=float64] =
+    expect one_step(1.5)
+
+define quiet() : ColumnDrive !{} =
+    return {stellate = 0.0, pyramidal = 0.0}
+
+define stellate_noise() : ColumnDrive !{} =
+    return {stellate = 2.0, pyramidal = 0.0}
+
+define long_grid() : Real[Fin 20001] !{} =
+    return for t : Fin 20001. 0.05 * real(t)
+
+object Steps : FinSet 20000
+
+#! The disconnected column under a noisy stellate drive, its innovations
+#! drawn as latents of the program.
+program stationary_power() : Column -> Column
+    let first : Steps <- sample Normal(loc=0.0, scale=1.0)
+    let second : Steps <- sample Normal(loc=0.0, scale=1.0)
+    let params <- disconnected()
+    let initial <- rest()
+    let times <- long_grid()
+    let drive <- quiet()
+    let noise <- stellate_noise()
+    let power <- stellate_power(params, initial, times, drive, noise, first, second)
+    return power
+
+test "a disconnected filter under white noise of scale 2 has stationary variance 1" [numbers=float64, seed=31] =
+    expect stationary_power() == 1.0 within 0.25
 ```
 
 ## References

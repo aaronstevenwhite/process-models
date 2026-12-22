@@ -19,12 +19,45 @@ If a trial has a deadline and the person has not responded by then, the reading 
 
 ```qvr
 import chronometry as C
+import chronometry.events as E
+import chronometry.laws as Latency
+import reading as R
+import std.data as D
+import std.math as M
 
 export define reveal_clock[Region : Nat](intervals : Real[Fin Region]) : Real[Fin Region] !{} =
     return cumsum(intervals) - intervals
 
 export define timeout(deadline : Real) : C.Duration !{} =
     return C.AtLeast(deadline)
+```
+
+```qvr
+#! One trial: the reading time of each region is a draw from the law, and a
+#! region whose deadline passed (`status` 1) is right-censored there. The
+#! program returns the onset of each region.
+export module Trials(L : C.LatencyLaw)
+    export program trial[Region : Nat](
+        parameters : L.Params, times : Real[Fin Region], status : Int[Fin Region],
+    ) : Region -> Region
+        let law <- L.law(parameters)
+        observe times : Region <- law [cens=status]
+        let onsets <- reveal_clock(times)
+        return onsets
+
+    export define trial_score[Region : Nat](
+        parameters : L.Params, times : Real[Fin Region], status : Int[Fin Region],
+    ) : Real !{} =
+        let run <- weighed[Region](parameters, times, status)
+        return run[1]
+
+    define weighed[Region : Nat](
+        parameters : L.Params, times : Real[Fin Region], status : Int[Fin Region],
+    ) : Real[Fin Region] * Real !{} =
+        handle score with R.weigh[Real[Fin Region]](0.0) in
+            trial[Region](parameters, times, status)
+
+export module LogNormalTrials = Trials(Latency.LogNormalLaw)
 ```
 
 ## Example
@@ -49,6 +82,39 @@ define timeout_fixture() : Bool !{} =
 
 test "a deadline is a lower bound on the reading time" [numbers=float64] =
     expect timeout_fixture()
+
+define trial_fixture() : Real !{} =
+    LogNormalTrials.trial_score[3]({mu = 0.0, sigma = 1.0}, [1.0, 1.0, 1.0], [0, 1, 1])
+
+test "a trial whose last two regions reach the deadline scores one density and two survivals" [numbers=float64] =
+    expect trial_fixture() == -2.305232894324563 within 1e-12
+
+define trial_tie(first : Int, second : Int) : Bool !{} =
+    let times = [0.4, 1.7]
+    let status = [first, second]
+    let program_score <- LogNormalTrials.trial_score[2]({mu = 0.1, sigma = 0.6}, times, status)
+    let one <- region_score(times[0], first)
+    let two <- region_score(times[1], second)
+    return abs(program_score - one - two) < 1e-12
+
+define region_score(time : Real, status : Int) : Real !{} =
+    let duration <- region_duration(time, status)
+    let scored <- E.score(Latency.LogNormalLaw, {mu = 0.1, sigma = 0.6}, duration)
+    case scored
+        D.Ok(value) =>
+            return value
+        D.Err(_) =>
+            let nothing <- M.nan()
+            return nothing
+
+define region_duration(time : Real, status : Int) : C.Duration !{} =
+    if status == 1 then
+        timeout(time)
+    else
+        return C.Time(time)
+
+property "the trial program scores each region as chronometry scores its time or its timeout" [numbers=float64] forall (first : Int in [0, 1], second : Int in [0, 1]) =
+    expect trial_tie(first, second)
 ```
 
 ## References

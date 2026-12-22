@@ -49,6 +49,8 @@ where the sign of the first term is that of the direction of movement. The defau
 The following block defines these records and functions. None of them has an effect or a failure case of its own, but `familiarity_mean` assumes a word with at least one present letter, `landing` assumes a positive `dwell`, and `nearest` assumes at least one word. [The simulation](ez_reader_simulation.qvr.md) checks the first and third assumptions before it runs, and the events never pass a `dwell` below one millisecond.
 
 ```qvr
+import reading.targeting as T
+
 export family Word[Letter : Nat] : Type = {center : Real, letters : Real[Fin Letter], present : Bool[Fin Letter], log_frequency : Real, predictability : Real, integration_mean : Real, rapid_failure : Real, return_to_source : Real}
 
 export record Params {alpha1 : Real, alpha2 : Real, alpha3 : Real, acuity : Real, delta : Real, visual_delay : Real, attention_mean : Real, labile_mean : Real, committed_mean : Real, flight_time : Real, regression_delay : Real, preferred_length : Real, bias_intercept : Real, bias_divisor : Real, error_intercept : Real, error_slope : Real, refixation_slope : Real}
@@ -72,13 +74,28 @@ export define access_mean[Letter : Nat](p : Params, word : Word[Letter], predict
     let mean <- lexical_mean(p, word.log_frequency, predicted)
     return p.delta * mean
 
-export define landing(p : Params, launch : Real, center : Real, dwell : Real, noise : Real) : Real !{} =
+export record LandingMap {loc : Real, scale : Real}
+
+export define landing_map(p : Params, launch : Real, center : Real, dwell : Real) : LandingMap !{} =
     let signed_length = center - launch
     let size = abs(signed_length)
     let direction = select(signed_length < 0.0, -1.0, 1.0)
     let bias = (p.preferred_length - size) * (p.bias_intercept - log(dwell)) / p.bias_divisor
-    let error = noise * (p.error_intercept + p.error_slope * size)
-    return center + direction * bias + error
+    return {loc = center + direction * bias, scale = p.error_intercept + p.error_slope * size}
+
+export define landing(p : Params, launch : Real, center : Real, dwell : Real, noise : Real) : Real !{} =
+    let map <- landing_map(p, launch, center, dwell)
+    return map.loc + noise * map.scale
+
+family Parameters : Type = Params
+
+#! E-Z Reader's landing law, the image of a standard normal draw under the
+#! affine map that `landing` applies to `noise`.
+export module Landing : T.LandingLaw
+    export family Params : Type = Parameters
+    export define law(p : Params, launch : Real, center : Real, dwell : Real) : Sampleable[Real] !{} =
+        let map <- landing_map(p, launch, center, dwell)
+        return Transformed(base=Normal(loc=0.0, scale=1.0), transforms=Affine(loc=map.loc, scale=map.scale))
 
 export define nearest[Count : Nat, Letter : Nat](words : (Word[Letter])[Fin Count], gaze : Real) : Int !{} =
     let centers = map(words, word -> word.center)
@@ -116,6 +133,21 @@ define landing_fixture() : Bool !{} =
 
 test "short saccades overshoot in their direction of movement with a growing random error" [numbers=float64] =
     expect landing_fixture()
+
+define landing_law(noise : Int, launch : Int) : Bool !{} =
+    let p <- default_params()
+    let z = 0.5 * real(noise)
+    let start = 2.0 * real(launch)
+    let dwell = exp(4.3)
+    let landed <- landing(p, start, 4.0, dwell, z)
+    let law <- Landing.law(p, start, 4.0, dwell)
+    let size = abs(4.0 - start)
+    let spread = p.error_intercept + p.error_slope * size
+    let expected = -0.9189385332046727 - 0.5 * z * z - log(spread)
+    return abs(weight_value(log_prob(law, landed)) - expected) < 1e-12
+
+property "the landing law's density at a mapped draw is the standard normal density over the spread" [numbers=float64] forall (noise : Int in [-3, 0, 2], launch : Int in [0, 1, 4]) =
+    expect landing_law(noise, launch)
 
 define padded_fixture() : Bool !{} =
     let p <- default_params()

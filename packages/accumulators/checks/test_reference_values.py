@@ -281,3 +281,43 @@ def test_narrow_switch(start_range: float, density: float, cdf: float) -> None:
     assert value[1] == pytest.approx(cdf, abs=1e-15)
     assert lba_density(1.0, start_range, 1.0, 1.0, 1.0) == pytest.approx(density, abs=1e-12)
     assert lba_cdf(1.0, start_range, 1.0, 1.0, 1.0) == pytest.approx(cdf, abs=1e-12)
+
+
+def conditional_quantile(q: float) -> float:
+    """Return a quantile of the passage law conditional on finishing.
+
+    Parameters
+    ----------
+    q : float
+        The probability.
+
+    Returns
+    -------
+    float
+        The time ``t`` at which ``lba_cdf(*FIRST, t) / (1 - normal_tail(1))``
+        equals ``q``, found by bisection on a logarithmic scale.
+    """
+    finished = 1.0 - normal_tail(1.0)
+    low, high = 1e-6, 1e6
+    for _ in range(200):
+        middle = sqrt(low * high)
+        if lba_cdf(*FIRST, middle) / finished < q:
+            low = middle
+        else:
+            high = middle
+    return sqrt(low * high)
+
+
+def test_defective_passage_law() -> None:
+    """The passage law at v/s = 1 leaves an atom at infinity and has the pinned quartiles."""
+    rule = legendre_rule(64)
+    mass = 0.0
+    for node, weight in rule:
+        u = 0.5 * (1.0 + node)
+        mass += 0.5 * weight * lba_density(*FIRST, u / (1.0 - u)) / (1.0 - u) ** 2
+    assert mass == pytest.approx(1.0 - normal_tail(1.0), abs=1e-12)
+    assert normal_tail(1.0) == pytest.approx(0.15865525393145705, abs=1e-15)
+    assert 1.0 - normal_tail(1.0) == pytest.approx(0.8413447460685429, abs=1e-15)
+    assert conditional_quantile(0.25) == pytest.approx(0.40398411541001156, rel=1e-13)
+    assert conditional_quantile(0.5) == pytest.approx(0.6221102666354464, rel=1e-13)
+    assert conditional_quantile(0.75) == pytest.approx(1.131645818393079, rel=1e-13)

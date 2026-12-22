@@ -18,6 +18,7 @@ which lies between $x$ and $\mu$ and is closer to $\mu$ the less precise the est
 The test in the fence below gives both sources the same variance and checks that the expected distance is the midpoint of 2 and 4. Since the variances are equal, that test would also pass if the two weights were exchanged. The second test thus gives the sensory estimate a variance of 1 and the prior a variance of 3, for which the expected distance is $2.5$, and the third checks that a sensory estimate with zero variance is returned unchanged. The fourth checks `launch_bias` at one point, where a launch distance two characters beyond the preferred one, with intercept $0.5$ and slope $-0.2$, gives a bias of $0.1$.
 
 ```qvr
+import reading as R
 import std.math as M
 
 export define bayesian_amplitude(
@@ -83,32 +84,50 @@ export define landing_log_density[Word : Nat](
     spread_intercept : Real[Fin Word], spread_slope : Real[Fin Word],
 ) : Real !{} =
     let log_weights <- target_log_weights[Word](activation, power)
-    let distance = abs(centers - launch)
-    let mean = centers + shift_intercept - shift_slope * distance
-    let spread = spread_intercept + spread_slope * distance
-    let run <- landing_weight[Word](log_weights, mean, spread, observed)
+    let run <- landing_weight[Word](log_weights, centers, launch, observed, shift_intercept, shift_slope, spread_intercept, spread_slope)
     return run[1]
 
 object Landing : FinSet 1
 
-handler weigh[A : Type] for Score : A -> A * Real with (total : Real) [coverage=total, forwards=none, implementation=authored]
-    return x =>
-        return (x, total)
-    add(w : LogWeight) resumes 1 =>
-        resume() with (total + weight_value(w))
+#! A law of the landing position of a saccade launched from `launch` at the
+#! word centered at `center`, after a fixation of duration `dwell`.
+export signature LandingLaw
+    family Params : Type
+    define law(p : Params, launch : Real, center : Real, dwell : Real) : Sampleable[Real] !{}
+
+export record LinearLanding {shift_intercept : Real, shift_slope : Real, spread_intercept : Real, spread_slope : Real}
+
+#! SWIFT's landing law: normal about the target center, with a shift and a
+#! spread that are linear in the launch distance. It does not use the dwell.
+export module Swift : LandingLaw
+    export family Params : Type = LinearLanding
+    export define law(p : Params, launch : Real, center : Real, dwell : Real) : Sampleable[Real] !{} =
+        let distance = abs(center - launch)
+        return Normal(loc=center + p.shift_intercept - p.shift_slope * distance, scale=p.spread_intercept + p.spread_slope * distance)
+
+define swift_law(
+    shift_intercept : Real, shift_slope : Real, spread_intercept : Real, spread_slope : Real, launch : Real, center : Real,
+) : Sampleable[Real] !{} =
+    let p : LinearLanding = {shift_intercept = shift_intercept, shift_slope = shift_slope, spread_intercept = spread_intercept, spread_slope = spread_slope}
+    Swift.law(p, launch, center, 0.0)
 
 export program landing[Word : Nat](
-    log_weights : Real[Fin Word], mean : Real[Fin Word], spread : Real[Fin Word], observed : Real,
+    log_weights : Real[Fin Word], centers : Real[Fin Word], launch : Real, observed : Real,
+    shift_intercept : Real[Fin Word], shift_slope : Real[Fin Word],
+    spread_intercept : Real[Fin Word], spread_slope : Real[Fin Word],
 ) : Landing -> Landing
     marginalize target : Word <- Categorical(logits=log_weights)
-        observe observed <- Normal(loc=mean[target], scale=spread[target])
+        let law <- swift_law(shift_intercept[target], shift_slope[target], spread_intercept[target], spread_slope[target], launch, centers[target])
+        observe observed <- law
     return observed
 
 define landing_weight[Word : Nat](
-    log_weights : Real[Fin Word], mean : Real[Fin Word], spread : Real[Fin Word], observed : Real,
+    log_weights : Real[Fin Word], centers : Real[Fin Word], launch : Real, observed : Real,
+    shift_intercept : Real[Fin Word], shift_slope : Real[Fin Word],
+    spread_intercept : Real[Fin Word], spread_slope : Real[Fin Word],
 ) : Real * Real !{} =
-    handle score with weigh[Real](0.0) in
-        landing[Word](log_weights, mean, spread, observed)
+    handle score with R.weigh[Real](0.0) in
+        landing[Word](log_weights, centers, launch, observed, shift_intercept, shift_slope, spread_intercept, spread_slope)
 
 define one_target() : Bool !{} =
     let density <- landing_log_density[1]([1.0], 1.0, [4.0], 0.0, 5.5, [0.5], [0.25], [1.0], [0.25])

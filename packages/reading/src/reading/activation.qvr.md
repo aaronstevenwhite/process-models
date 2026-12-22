@@ -46,11 +46,11 @@ export define word_rates[Word : Nat, Letter : Nat](
     characters : Real[Fin Word, Fin Letter], present : Bool[Fin Word, Fin Letter],
     gaze : Real, left : Real, right : Real, length_exponent : Real,
 ) : Real[Fin Word] !{} =
-    let eccentricity = characters - gaze
-    let width = select(eccentricity < 0.0, left, right)
-    let relative = eccentricity / width
-    let profile = 1.5 * max(0.0, 1.0 - relative * relative) / (left + right)
+    let profile <- traverse(characters, letters -> letter_rates(letters, gaze, left, right))
     return sum(select(present, profile, 0.0), axis=1) / pow(sum(real(present), axis=1), length_exponent)
+
+define letter_rates[Letter : Nat](letters : Real[Fin Letter], gaze : Real, left : Real, right : Real) : Real[Fin Letter] !{} =
+    traverse(letters, letter -> character_rate(letter - gaze, left, right))
 
 export define activation_ceiling[Word : Nat](
     log_frequency : Real[Fin Word], max_log_frequency : Real,

@@ -78,7 +78,8 @@ define random_step[Count : Nat, Letter : Nat](p : Z.Params, words : (Z.Word[Lett
 
 export define simulate[Event : Nat, Count : Nat, Letter : Nat](p : Z.Params, words : (Z.Word[Letter])[Fin Count], initial_gaze : Real) : Scanpath[Event] !{E.random} =
     let params_ok <- valid_params(p)
-    let words_ok <- fold(words, true, valid -> word -> check_word(valid, p, word))
+    let checked <- traverse(words, word -> check_word(true, p, word))
+    let words_ok = sum(real(checked)) == real(length(words))
     let gaze_ok <- M.finite(initial_gaze)
     if length(words) == 0 || not params_ok || not words_ok || not gaze_ok then
         let blank : E.Fixation = {word = 0, location = 0.0, onset = 0.0, duration = 0.0}
