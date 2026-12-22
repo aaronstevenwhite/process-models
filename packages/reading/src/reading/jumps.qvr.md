@@ -37,22 +37,26 @@ define valid_rates[Event : Nat](rates : Real[Fin Event], total : Real) : Bool !{
     let finite <- M.finite(total)
     return finite && sum(real(rates < 0.0)) == 0.0
 
-export define jump_score[Event : Nat](
-    rates : Real[Fin Event], elapsed : Real, event : Int,
-) : Real !{} =
-    let infinity <- M.inf()
-    let impossible = -infinity
+define jump_possible[Event : Nat](rates : Real[Fin Event], elapsed : Real, event : Int) : Bool !{} =
     let total = sum(rates)
     let valid <- valid_rates[Event](rates, total)
     let timed <- M.finite(elapsed)
     if event < 0 || event >= length(rates) || elapsed < 0.0 || timed == false || valid == false then
-        return impossible
+        return false
     else
-        let rate = rates[event]
-        if rate <= 0.0 then
-            return impossible
-        else
-            return log(rate) - elapsed * total
+        return rates[event] > 0.0
+
+export define jump_score[Event : Nat](
+    rates : Real[Fin Event], elapsed : Real, event : Int,
+) : Real !{} =
+    let possible <- jump_possible[Event](rates, elapsed, event)
+    if possible then
+        let total = sum(rates)
+        let run <- steps_weight[Event, 1]([total], [rates / total], [elapsed], [event])
+        return run[1]
+    else
+        let infinity <- M.inf()
+        return -infinity
 
 export record Jump {elapsed : Real, event : Int}
 
@@ -80,21 +84,65 @@ export define wait_score[Event : Nat](rates : Real[Fin Event], elapsed : Real) :
     let valid <- valid_rates[Event](rates, total)
     let timed <- M.finite(elapsed)
     if valid && timed && elapsed >= 0.0 then
-        return -elapsed * total
+        if total > 0.0 then
+            let run <- holding_weight(total, elapsed)
+            return run[1]
+        else
+            return 0.0
     else
         let infinity <- M.inf()
         return -infinity
 
-define add_jump[Event : Nat](total : Real, step : PathStep[Event]) : Real !{} =
-    let score <- jump_score[Event](step.rates, step.jump.elapsed, step.jump.event)
-    return total + score
+define step_possible[Event : Nat](step : PathStep[Event]) : Bool !{} =
+    jump_possible[Event](step.rates, step.jump.elapsed, step.jump.event)
 
 export define path_score[Event : Nat, Step : Nat](
     steps : (PathStep[Event])[Fin Step], terminal_rates : Real[Fin Event], terminal_elapsed : Real,
 ) : Real !{} =
-    let jumps <- fold(steps, 0.0, total -> step -> add_jump(total, step))
+    let checked <- traverse(steps, step -> step_possible(step))
     let terminal <- wait_score[Event](terminal_rates, terminal_elapsed)
-    return jumps + terminal
+    if sum(real(checked)) < real(length(steps)) then
+        let infinity <- M.inf()
+        return -infinity
+    else
+        let rates = map(steps, step -> step.rates)
+        let totals = sum(rates, axis=1)
+        let chances = rates / for i : Fin Step, k : Fin Event. totals[i]
+        let waits = map(steps, step -> step.jump.elapsed)
+        let events = map(steps, step -> step.jump.event)
+        let run <- steps_weight[Event, Step](totals, chances, waits, events)
+        return run[1] + terminal
+```
+
+```qvr
+object Interval : FinSet 1
+
+handler weigh[A : Type] for Score : A -> A * Real with (total : Real) [coverage=total, forwards=none, implementation=authored]
+    return x =>
+        return (x, total)
+    add(w : LogWeight) resumes 1 =>
+        resume() with (total + weight_value(w))
+
+export program jump_steps[Event : Nat, Step : Nat](
+    totals : Real[Fin Step], chances : Real[Fin Step, Fin Event], waits : Real[Fin Step], events : Int[Fin Step],
+) : Step -> Step
+    observe waits : Step <- Exponential(rate=totals)
+    observe events : Step <- Categorical(probs=chances)
+    return waits
+
+export program holding(total : Real, wait : Real) : Interval -> Interval
+    observe wait <- Exponential(rate=total) [cens=1]
+    return wait
+
+define steps_weight[Event : Nat, Step : Nat](
+    totals : Real[Fin Step], chances : Real[Fin Step, Fin Event], waits : Real[Fin Step], events : Int[Fin Step],
+) : Real[Fin Step] * Real !{} =
+    handle score with weigh[Real[Fin Step]](0.0) in
+        jump_steps[Event, Step](totals, chances, waits, events)
+
+define holding_weight(total : Real, wait : Real) : Real * Real !{} =
+    handle score with weigh[Real](0.0) in
+        holding(total, wait)
 ```
 
 ## Examples
@@ -129,3 +177,29 @@ test "the sampler refuses invalid rates and stops when no event can occur" [numb
 ```
 
 The second test checks the sampler. A negative or infinite rate is refused as `InvalidRates`, and rates that are all zero end the sequence with `Ok(None)`. The test makes no draw, since `qvr test` installs no handler for the `Random` effect, and so it does not check which event the sampler returns or how long it waits. This module does not score a path with possible events. [The SWIFT example](examples/swift.qvr.md) checks `jump_score` for one event against the score of an exponential race in `chronometry.races`, and `path_score` for a path of two events and a final interval.
+
+```qvr
+define jump_law(r0 : Int, r1 : Int, wait : Int, event : Int) : Bool !{} =
+    let rates = [1.0 + real(r0), real(r1)]
+    let elapsed = 0.25 * real(wait)
+    let total = sum(rates)
+    let score <- jump_score[2](rates, elapsed, event)
+    let rate = rates[event]
+    if rate > 0.0 then
+        return abs(score - (log(rate) - elapsed * total)) < 1e-12
+    else
+        return exp(score) == 0.0
+
+property "the jump program's weight is the log rate of the event minus the total rate times the wait" [numbers=float64] forall (r0 : Int in [0, 1, 3], r1 : Int in [0, 2], wait : Int in [0, 1, 4], event : Int in [0, 1]) =
+    expect jump_law(r0, r1, wait, event)
+
+define path_law() : Bool !{} =
+    let first : PathStep[2] = {rates = [2.0, 3.0], jump = {elapsed = 0.5, event = 0}}
+    let second : PathStep[2] = {rates = [0.0, 4.0], jump = {elapsed = 0.25, event = 1}}
+    let path <- path_score[2, 2]([first, second], [1.0, 0.0], 2.0)
+    let expected = (log(2.0) - 0.5 * 5.0) + (log(4.0) - 0.25 * 4.0) - 2.0 * 1.0
+    return abs(path - expected) < 1e-12
+
+test "the path program's weight is the sum of the jump scores and the censored final wait" [numbers=float64] =
+    expect path_law()
+```

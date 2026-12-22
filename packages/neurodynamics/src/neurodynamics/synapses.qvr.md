@@ -64,6 +64,15 @@ export define drive_rate(synapse : Synapse, drive : Real) : FilterState !{} =
     return {voltage = 0.0, velocity = synapse.gain * synapse.rate * drive}
 ```
 
+```qvr
+export define impulse_response[Time : Nat](synapse : Synapse, times : Real[Fin Time]) : FilterState[Fin Time] !{} =
+    let kicked <- drive_rate(synapse, 1.0)
+    return odeint(field, kicked, times, method="tsit5", rtol=1e-10, atol=1e-12)
+where
+    define field(time : Real, state : FilterState) : FilterState !{} =
+        filter_rate(synapse, state, 0.0)
+```
+
 ## Examples
 
 With $m = 5$, $v_0 = 6$, and $\rho = 0.56$, the rate is $2.5$ at the midpoint. Since $\sigma(x) + \sigma(-x) = 1$ for the logistic function $\sigma$, rates at equal distances on either side of the midpoint sum to the maximum.
@@ -123,6 +132,19 @@ define damped_filter() : Bool !{} =
 
 test "the damping terms of a filter scale with the rate constant and its square" [numbers=float64] =
     expect damped_filter()
+```
+
+```qvr
+define kernel_agreement() : Real !{} =
+    let synapse : Synapse = {gain = 3.25, rate = 100.0}
+    let states <- impulse_response[4](synapse, [0.0, 0.005, 0.01, 0.03])
+    let early <- impulse(synapse, 0.005)
+    let peak <- impulse(synapse, 0.01)
+    let late <- impulse(synapse, 0.03)
+    return max(abs(states[1].voltage - early), max(abs(states[2].voltage - peak), abs(states[3].voltage - late)))
+
+test "integrating the filter from a unit impulse reproduces the closed-form impulse response" [numbers=float64] =
+    expect kernel_agreement() == 0.0 within 1e-8
 ```
 
 ## References

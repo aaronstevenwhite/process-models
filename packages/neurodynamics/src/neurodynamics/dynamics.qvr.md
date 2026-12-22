@@ -30,11 +30,58 @@ Under a constant input, the linear model is at rest where $Az + Cu = 0$, and `eq
 The block below defines the five exported functions, along with a private helper, `modulated`, that multiplies a stack of matrices by the state and then weights the resulting vectors by an amplitude.
 
 ```qvr
+export signature StateEquation
+    family Coupling[State : Nat, Input : Nat] : Type
+    define rate[State : Nat, Input : Nat](p : Coupling[State, Input], state : Real[Fin State], input : Real[Fin Input]) : Real[Fin State] !{}
+
+export module Linear : StateEquation
+    export family Coupling[State : Nat, Input : Nat] : Type = {dynamics : Real[Fin State, Fin State], drive : Real[Fin State, Fin Input]}
+    export define rate[State : Nat, Input : Nat](p : Coupling[State, Input], state : Real[Fin State], input : Real[Fin Input]) : Real[Fin State] !{} =
+        return matmul(p.dynamics, state) + matmul(p.drive, input)
+
+export module Bilinear : StateEquation
+    export family Coupling[State : Nat, Input : Nat] : Type = {dynamics : Real[Fin State, Fin State], drive : Real[Fin State, Fin Input], input_changes : Real[Fin Input, Fin State, Fin State]}
+    export define rate[State : Nat, Input : Nat](p : Coupling[State, Input], state : Real[Fin State], input : Real[Fin Input]) : Real[Fin State] !{} =
+        let base : Linear.Coupling[State, Input] = {dynamics = p.dynamics, drive = p.drive}
+        let baseline <- Linear.rate[State, Input](base, state, input)
+        let change <- modulated[State, Input](state, input, p.input_changes)
+        return baseline + change
+
+export module Nonlinear : StateEquation
+    export family Coupling[State : Nat, Input : Nat] : Type = {dynamics : Real[Fin State, Fin State], drive : Real[Fin State, Fin Input], input_changes : Real[Fin Input, Fin State, Fin State], state_changes : Real[Fin State, Fin State, Fin State]}
+    export define rate[State : Nat, Input : Nat](p : Coupling[State, Input], state : Real[Fin State], input : Real[Fin Input]) : Real[Fin State] !{} =
+        let base : Bilinear.Coupling[State, Input] = {dynamics = p.dynamics, drive = p.drive, input_changes = p.input_changes}
+        let baseline <- Bilinear.rate[State, Input](base, state, input)
+        let change <- modulated[State, State](state, state, p.state_changes)
+        return baseline + change
+
+export signature Nesting
+    module Base : StateEquation
+    module Extended : StateEquation
+    define restrict[State : Nat, Input : Nat](p : Base.Coupling[State, Input]) : Extended.Coupling[State, Input] !{}
+
+export module LinearInBilinear : Nesting
+    export module Base = Linear
+    export module Extended = Bilinear
+    export define restrict[State : Nat, Input : Nat](p : Linear.Coupling[State, Input]) : Bilinear.Coupling[State, Input] !{} =
+        let input_changes = for k : Fin Input, i : Fin State, j : Fin State. 0.0
+        return {dynamics = p.dynamics, drive = p.drive, input_changes = input_changes}
+
+export module BilinearInNonlinear : Nesting
+    export module Base = Bilinear
+    export module Extended = Nonlinear
+    export define restrict[State : Nat, Input : Nat](p : Bilinear.Coupling[State, Input]) : Nonlinear.Coupling[State, Input] !{} =
+        let state_changes = for k : Fin State, i : Fin State, j : Fin State. 0.0
+        return {dynamics = p.dynamics, drive = p.drive, input_changes = p.input_changes, state_changes = state_changes}
+```
+
+```qvr
 export define linear[State : Nat, Input : Nat](
     state : Real[Fin State], input : Real[Fin Input],
     dynamics : Real[Fin State, Fin State], drive : Real[Fin State, Fin Input],
 ) : Real[Fin State] !{} =
-    return matmul(dynamics, state) + matmul(drive, input)
+    let p : Linear.Coupling[State, Input] = {dynamics = dynamics, drive = drive}
+    Linear.rate[State, Input](p, state, input)
 
 define modulated[State : Nat, Input : Nat](
     state : Real[Fin State], amplitude : Real[Fin Input],
@@ -47,18 +94,16 @@ export define bilinear[State : Nat, Input : Nat](
     state : Real[Fin State], input : Real[Fin Input], dynamics : Real[Fin State, Fin State],
     drive : Real[Fin State, Fin Input], input_changes : Real[Fin Input, Fin State, Fin State],
 ) : Real[Fin State] !{} =
-    let baseline <- linear[State, Input](state, input, dynamics, drive)
-    let change <- modulated[State, Input](state, input, input_changes)
-    return baseline + change
+    let p : Bilinear.Coupling[State, Input] = {dynamics = dynamics, drive = drive, input_changes = input_changes}
+    Bilinear.rate[State, Input](p, state, input)
 
 export define nonlinear[State : Nat, Input : Nat](
     state : Real[Fin State], input : Real[Fin Input], dynamics : Real[Fin State, Fin State],
     drive : Real[Fin State, Fin Input], input_changes : Real[Fin Input, Fin State, Fin State],
     state_changes : Real[Fin State, Fin State, Fin State],
 ) : Real[Fin State] !{} =
-    let baseline <- bilinear[State, Input](state, input, dynamics, drive, input_changes)
-    let change <- modulated[State, State](state, state, state_changes)
-    return baseline + change
+    let p : Nonlinear.Coupling[State, Input] = {dynamics = dynamics, drive = drive, input_changes = input_changes, state_changes = state_changes}
+    Nonlinear.rate[State, Input](p, state, input)
 
 export define modulated_matrix[State : Nat, Input : Nat](
     state : Real[Fin State], input : Real[Fin Input], dynamics : Real[Fin State, Fin State],
@@ -112,6 +157,32 @@ define expanded(z0 : Int, z1 : Int, u : Int, a : Int, b : Int, c : Int, d : Int)
 
 property "the nonlinear rate is the modulated matrix applied to the state" [cases=100, seed=53, size=6] forall (z0 : Int, z1 : Int, u : Int, a : Int, b : Int, c : Int, d : Int) =
     expect expanded(z0, z1, u, a, b, c, d)
+```
+
+```qvr
+define linear_restricts(z0 : Int, z1 : Int, u : Int, a : Int, b : Int, c : Int, d : Int) : Bool !{} =
+    let state = [real(z0), real(z1)]
+    let input = [real(u)]
+    let p : Linear.Coupling[2, 1] = {dynamics = [[real(a), real(b)], [real(c), real(d)]], drive = [[real(a - d)], [real(b + c)]]}
+    let q <- LinearInBilinear.restrict[2, 1](p)
+    let extended <- Bilinear.rate[2, 1](q, state, input)
+    let base <- Linear.rate[2, 1](p, state, input)
+    return extended[0] == base[0] && extended[1] == base[1]
+
+property "restricting the bilinear model to the linear one preserves the rate" [cases=100, seed=59, size=6] forall (z0 : Int, z1 : Int, u : Int, a : Int, b : Int, c : Int, d : Int) =
+    expect linear_restricts(z0, z1, u, a, b, c, d)
+
+define bilinear_restricts(z0 : Int, z1 : Int, u : Int, a : Int, b : Int, c : Int, d : Int) : Bool !{} =
+    let state = [real(z0), real(z1)]
+    let input = [real(u)]
+    let p : Bilinear.Coupling[2, 1] = {dynamics = [[real(a), real(b)], [real(c), real(d)]], drive = [[real(a - d)], [real(b + c)]], input_changes = [[[real(b), 0.0], [real(u), real(a)]]]}
+    let q <- BilinearInNonlinear.restrict[2, 1](p)
+    let extended <- Nonlinear.rate[2, 1](q, state, input)
+    let base <- Bilinear.rate[2, 1](p, state, input)
+    return extended[0] == base[0] && extended[1] == base[1]
+
+property "restricting the nonlinear model to the bilinear one preserves the rate" [cases=100, seed=61, size=6] forall (z0 : Int, z1 : Int, u : Int, a : Int, b : Int, c : Int, d : Int) =
+    expect bilinear_restricts(z0, z1, u, a, b, c, d)
 ```
 
 ## References

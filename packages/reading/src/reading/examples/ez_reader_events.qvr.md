@@ -220,30 +220,28 @@ export define next_event[Count : Nat, Letter : Nat](p : Z.Params, words : (Z.Wor
     let landing_time = s.flight.deadline
     let labile = max(s.labile.deadline, s.time)
     let motor_free = s.committed.word < 0 && not s.flight.active
-    let next_motor = min(launch, landing_time)
-    let next_language = min(integration, lexical)
     let sight <- next_sight(s)
-    if next_motor <= next_language && next_motor <= sight then
-        if launch <= landing_time then
-            let result <- launch_event[Count, Letter](p, words, ((s \ time) ++ {time = launch}), draws)
-            return result
-        else
-            let result <- landing_event[Count, Letter](p, words, ((s \ time) ++ {time = landing_time}), draws)
-            return result
+    let infinity <- M.inf()
+    let deadlines = [launch, landing_time, sight, select(motor_free, labile, infinity), integration, lexical]
+    let first = argmin(deadlines)
+    if first == 0 then
+        launch_event[Count, Letter](p, words, ((s \ time) ++ {time = launch}), draws)
     else
-        if sight <= next_language && (not motor_free || sight <= labile) then
-            sight_event(s)
+        if first == 1 then
+            landing_event[Count, Letter](p, words, ((s \ time) ++ {time = landing_time}), draws)
         else
-            if motor_free && labile <= next_language then
-                let off <- idle()
-                let committed <- timer(s.labile.word, labile + p.committed_mean * draws.motor)
-                return ((((s \ time) \ labile) \ committed) ++ {time = labile, labile = off, committed = committed})
+            if first == 2 then
+                sight_event(s)
             else
-                if integration <= lexical then
-                    let result <- integration_event[Count, Letter](p, words, ((s \ time) ++ {time = integration}), draws)
-                    return result
+                if first == 3 then
+                    let off <- idle()
+                    let committed <- timer(s.labile.word, labile + p.committed_mean * draws.motor)
+                    return ((((s \ time) \ labile) \ committed) ++ {time = labile, labile = off, committed = committed})
                 else
-                    lexical_event[Count, Letter](p, words, ((s \ time) ++ {time = lexical}), draws)
+                    if first == 4 then
+                        integration_event[Count, Letter](p, words, ((s \ time) ++ {time = integration}), draws)
+                    else
+                        lexical_event[Count, Letter](p, words, ((s \ time) ++ {time = lexical}), draws)
 ```
 
 ## Examples

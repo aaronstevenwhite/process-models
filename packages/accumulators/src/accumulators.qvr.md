@@ -23,6 +23,7 @@ The increments of $B$ have unit variance, which fixes the scale of $a$ and $v$. 
 
 ```qvr
 import chronometry as C
+import chronometry.events as E
 import chronometry.races as R
 import observation as O
 import std.data as D
@@ -34,6 +35,22 @@ export family Boundary : Type
 
 export record Diffusion {boundary : Real, delay : Real, bias : Real, drift : Real}
 
+object Trial : FinSet 1
+
+handler weigh[A : Type] for Score : A -> A * Real with (total : Real) [coverage=total, forwards=none, implementation=authored]
+    return x =>
+        return (x, total)
+    add(w : LogWeight) resumes 1 =>
+        resume() with (total + weight_value(w))
+
+export program diffusion_choice(boundary : Real, delay : Real, bias : Real, drift : Real, signed_time : Real) : Trial -> Trial
+    observe signed_time <- Wiener(boundary=boundary, ndt=delay, bias=bias, drift=drift)
+    return signed_time
+
+define diffusion_weight(p : Diffusion, signed_time : Real) : Real * Real !{} =
+    handle score with weigh[Real](0.0) in
+        diffusion_choice(p.boundary, p.delay, p.bias, p.drift, signed_time)
+
 export define wiener_score(p : Diffusion, side : Boundary, time : Real) : D.Result[O.Problem, Real] !{} =
     let boundary <- C.positive(p.boundary)
     let delay <- M.finite(p.delay)
@@ -44,12 +61,13 @@ export define wiener_score(p : Diffusion, side : Boundary, time : Real) : D.Resu
             return D.Err(O.InvalidObservation)
         else
             if time > p.delay then
-                let law = Wiener(boundary=p.boundary, ndt=p.delay, bias=p.bias, drift=p.drift)
                 case side
                     Lower =>
-                        return D.Ok(weight_value(log_prob(law, -time)))
+                        let run <- diffusion_weight(p, -time)
+                        return D.Ok(run[1])
                     Upper =>
-                        return D.Ok(weight_value(log_prob(law, time)))
+                        let run <- diffusion_weight(p, time)
+                        return D.Ok(run[1])
             else
                 let infinity <- M.inf()
                 return D.Ok(-infinity)
@@ -159,6 +177,37 @@ export define ballistic_passage(p : Ballistic, elapsed : Real) : D.Result[O.Prob
             return D.Err(O.InvalidObservation)
 ```
 
+```qvr
+instance random : Random
+
+export distribution BallisticFinish(threshold : Real, start_range : Real, drift : Real, drift_sd : Real) : Real
+    define log_density(elapsed : Real) : Real !{} =
+        let p : Ballistic = {threshold = threshold, start_range = start_range, drift = drift, drift_sd = drift_sd}
+        let passage <- at_passage(p, elapsed)
+        return log(passage.density)
+    define log_cdf(elapsed : Real) : Real !{} =
+        let p : Ballistic = {threshold = threshold, start_range = start_range, drift = drift, drift_sd = drift_sd}
+        let passage <- at_passage(p, elapsed)
+        return log(passage.cumulative)
+    define log_ccdf(elapsed : Real) : Real !{} =
+        let p : Ballistic = {threshold = threshold, start_range = start_range, drift = drift, drift_sd = drift_sd}
+        log_survival(p, elapsed)
+    define sample() : Real !{random} =
+        let start <- perform random.sample[Real](site("start"), Uniform(low=0.0, high=1.0))
+        let rate <- perform random.sample[Real](site("rate"), Normal(loc=drift, scale=drift_sd))
+        if rate > 0.0 then
+            return (threshold - start_range * start) / rate
+        else
+            M.inf()
+
+export module BallisticClock : C.LatencyLaw
+    export family Params : Type = Ballistic
+    export define law(p : Params) : Sampleable[Real] !{} =
+        return BallisticFinish(threshold=p.threshold, start_range=p.start_range, drift=p.drift, drift_sd=p.drift_sd)
+    export define valid(p : Params) : Bool !{} =
+        ballistic_valid(p)
+```
+
 ### The race
 
 The responses form an [independent race](https://github.com/quivers-dev/timeseries/blob/main/packages/chronometry/src/chronometry/races.qvr.md). The joint density of a response and its time is the density of the winner multiplied by the survival probabilities $1 - F_j(t)$ of the others (Brown & Heathcote, 2008, Eq. 3), and a deadline contributes the product of all of the survival probabilities.
@@ -178,33 +227,33 @@ The score reports the first of the following problems that applies.
 A response no later than the delay is not an error. It has density zero, and its score is $-\infty$. A deadline no later than the delay has a score of zero, since no accumulator can have finished by then.
 
 ```qvr
-record Race {remaining : Int, valid : Bool, total : Real}
+export program ballistic_race[Clock : Nat](
+    thresholds : Real[Fin Clock], start_ranges : Real[Fin Clock], drifts : Real[Fin Clock], spreads : Real[Fin Clock],
+    elapsed : Real[Fin Clock], status : Int[Fin Clock],
+) : Clock -> Clock
+    observe elapsed : Clock <- BallisticFinish(threshold=thresholds, start_range=start_ranges, drift=drifts, drift_sd=spreads) [cens=status]
+    return elapsed
 
-define add_clock(race : Race, clock : Ballistic, elapsed : Real) : Race !{} =
-    if not race.valid then
-        return race
-    else
-        let valid <- ballistic_valid(clock)
-        if not valid then
-            return {remaining = race.remaining, valid = false, total = race.total}
-        else
-            if race.remaining == 0 then
-                let passage <- at_passage(clock, elapsed)
-                return {remaining = -1, valid = true, total = race.total + log(passage.density)}
-            else
-                let survival <- log_survival(clock, elapsed)
-                return {remaining = race.remaining - 1, valid = true, total = race.total + survival}
+define race_weight[Clock : Nat](clocks : Ballistic[Fin Clock], elapsed : Real, winner : Int) : Real[Fin Clock] * Real !{} =
+    let thresholds = map(clocks, clock -> clock.threshold)
+    let start_ranges = map(clocks, clock -> clock.start_range)
+    let drifts = map(clocks, clock -> clock.drift)
+    let spreads = map(clocks, clock -> clock.drift_sd)
+    let times = map(clocks, clock -> elapsed)
+    let status = for i : Fin Clock. select(int(i) == winner, 0, 1)
+    handle score with weigh[Real[Fin Clock]](0.0) in
+        ballistic_race[Clock](thresholds, start_ranges, drifts, spreads, times, status)
 
 define race_score[Clock : Nat](clocks : Ballistic[Fin Clock], elapsed : Real, winner : Int) : D.Result[O.Problem, Real] !{} =
-    let start : Race = {remaining = winner, valid = true, total = 0.0}
-    let race <- fold(clocks, start, state -> clock -> add_clock(state, clock, elapsed))
-    if not race.valid then
+    let checked <- traverse(clocks, clock -> ballistic_valid(clock))
+    if sum(real(checked)) < real(length(clocks)) then
         return D.Err(O.InvalidParameters)
     else
-        if race.remaining >= 0 then
+        if winner >= length(clocks) then
             return D.Err(O.InvalidObservation)
         else
-            return D.Ok(race.total)
+            let run <- race_weight[Clock](clocks, elapsed, winner)
+            return D.Ok(run[1])
 
 export define ballistic_score[Clock : Nat](clocks : Ballistic[Fin Clock], delay : Real, seen : R.Record) : D.Result[O.Problem, Real] !{} =
     let valid_delay <- M.finite(delay)
@@ -575,6 +624,56 @@ define overflowed_standardization() : Bool !{} =
 
 test "finite clock parameters with overflowed standardized bounds retain their limiting survival" [numbers=float64] =
     expect overflowed_standardization()
+```
+
+```qvr
+define race_factors() : Bool !{} =
+    let first : Ballistic = {threshold = 1.0, start_range = 0.5, drift = 1.0, drift_sd = 1.0}
+    let second : Ballistic = {threshold = 1.2, start_range = 0.3, drift = 0.6, drift_sd = 0.8}
+    let a <- ballistic_passage(first, 0.5)
+    let b <- ballistic_passage(second, 0.5)
+    let won <- ballistic_score[2]([first, second], 0.25, R.Finish(1, 0.75))
+    let deadline <- ballistic_score[2]([first, second], 0.25, R.Deadline(0.75))
+    case (a, b, won, deadline)
+        (D.Ok(x), D.Ok(y), D.Ok(w), D.Ok(d)) =>
+            let winner = log(y.density) + log1p(-x.cumulative)
+            let censored = log1p(-x.cumulative) + log1p(-y.cumulative)
+            return abs(w - winner) < 1e-12 && abs(d - censored) < 1e-12
+        _ =>
+            return false
+
+test "the race program's weight is the winner's passage density times the others' survival" [numbers=float64] =
+    expect race_factors()
+
+define latency_law() : Bool !{} =
+    let clock : Ballistic = {threshold = 1.0, start_range = 0.5, drift = 1.0, drift_sd = 1.0}
+    let broken : Ballistic = {threshold = 0.0, start_range = 0.5, drift = 1.0, drift_sd = 1.0}
+    let exact <- E.score(BallisticClock, clock, C.Time(0.5))
+    let longer <- E.score(BallisticClock, clock, C.AtLeast(0.5))
+    let shorter <- E.score(BallisticClock, clock, C.AtMost(0.5))
+    let refused <- E.score(BallisticClock, broken, C.Time(0.5))
+    case (exact, longer, shorter, refused)
+        (D.Ok(x), D.Ok(y), D.Ok(z), D.Err(O.InvalidParameters)) =>
+            return abs(x - log(0.9966326039016646)) < 1e-12 && abs(y - log(1.0 - 0.31562680981374647)) < 1e-12 && abs(z - log(0.31562680981374647)) < 1e-12
+        _ =>
+            return false
+
+test "the ballistic clock is a latency law whose density and tails are the passage law's" [numbers=float64] =
+    expect latency_law()
+
+define wiener_law() : Bool !{} =
+    let params : Diffusion = {boundary = 1.5, delay = 0.2, bias = 0.3, drift = 0.8}
+    let law = Wiener(boundary=1.5, ndt=0.2, bias=0.3, drift=0.8)
+    let lower <- wiener_score(params, Lower, 0.6)
+    let upper <- wiener_score(params, Upper, 0.6)
+    case (lower, upper)
+        (D.Ok(a), D.Ok(b)) =>
+            return a == weight_value(log_prob(law, -0.6)) && b == weight_value(log_prob(law, 0.6))
+        _ =>
+            return false
+
+test "the diffusion program's weight is the Wiener density of the signed latency" [numbers=float64] =
+    expect wiener_law()
 ```
 
 ## References

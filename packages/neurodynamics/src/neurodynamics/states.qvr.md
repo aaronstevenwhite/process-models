@@ -86,6 +86,59 @@ property "scaling preserves the sum over the four paths" [numbers=float64] foral
     expect two_observations(p, a, b) == first + second within 1e-12
 ```
 
+```qvr
+object SwitchState : FinSet 2
+object Symbol : FinSet 2
+object Recording : Real 1
+
+handler weigh[A : Type] for Score : A -> A * Real with (total : Real) [coverage=total, forwards=none, implementation=authored]
+    return x =>
+        return (x, total)
+    add(w : LogWeight) resumes 1 =>
+        resume() with (total + weight_value(w))
+
+program switch_step(symbol, z_prev) : Symbol * SwitchState -> SwitchState
+    marginalize z : SwitchState <- Categorical(probs=transition[z_prev])
+        observe symbol <- Categorical(probs=emission[z])
+    return z
+
+define switching_chain = scan(switch_step, init=start)
+
+export program switching(start : Real[Fin 2], transition : Real[Fin 2, Fin 2], emission : Real[Fin 2, Fin 2]) : Symbol -> Recording
+    let path <- apply switching_chain [transition, emission, start]
+    let total = sum(start)
+    return total
+
+define switching_weight[Time : Nat](symbols : Int[Fin Time], start : Real[Fin 2], transition : Real[Fin 2, Fin 2], emission : Real[Fin 2, Fin 2]) : Real * Real !{} =
+    handle score with weigh[Real](0.0) in
+        switching(symbols, start, transition, emission)
+
+export define two_state_evidence[Time : Nat](
+    symbols : Int[Fin Time], start : Real[Fin 2], transition : Real[Fin 2, Fin 2], emission : Real[Fin 2, Fin 2],
+) : Real !{} =
+    let run <- switching_weight[Time](symbols, start, transition, emission)
+    return run[1]
+
+define chain_agrees(p : Real, a : Real, b : Real) : Bool !{} =
+    let start = [p, 1.0 - p]
+    let transition = [[a, 1.0 - a], [b, 1.0 - b]]
+    let emission = [[0.8, 0.2], [0.2, 0.8]]
+    let first = matmul(start, transition)
+    let chain <- two_state_evidence[2]([0, 1], start, transition, emission)
+    let forward <- forward_log_likelihood[2, 2](first, transition, [[0.8, 0.2], [0.2, 0.8]])
+    return abs(exp(chain) - exp(forward)) < 1e-12
+
+property "the marginalized chain's evidence is the forward recursion's" [numbers=float64] forall (p : Real in [0, 0.5, 1], a : Real in [0, 0.5, 1], b : Real in [0, 0.5, 1]) =
+    expect chain_agrees(p, a, b)
+
+define chain_fixture() : Real !{} =
+    let evidence <- two_state_evidence[2]([0, 1], [0.5, 0.5], [[0.9, 0.1], [0.1, 0.9]], [[0.8, 0.2], [0.2, 0.8]])
+    return exp(evidence)
+
+test "the chain gives the evidence of the two-path example" [numbers=float64] =
+    expect chain_fixture() == 0.178 within 1e-12
+```
+
 ## References
 
 - Rabiner, L. R. (1989). A tutorial on hidden Markov models and selected applications in speech recognition. *Proceedings of the IEEE*, 77(2), 257–286. [doi:10.1109/5.18626](https://doi.org/10.1109/5.18626)

@@ -86,8 +86,29 @@ export define landing_log_density[Word : Nat](
     let distance = abs(centers - launch)
     let mean = centers + shift_intercept - shift_slope * distance
     let spread = spread_intercept + spread_slope * distance
-    let standardized = (observed - mean) / spread
-    return logsumexp(log_weights - 0.5 * standardized * standardized - log(spread)) - 0.9189385332046727
+    let run <- landing_weight[Word](log_weights, mean, spread, observed)
+    return run[1]
+
+object Landing : FinSet 1
+
+handler weigh[A : Type] for Score : A -> A * Real with (total : Real) [coverage=total, forwards=none, implementation=authored]
+    return x =>
+        return (x, total)
+    add(w : LogWeight) resumes 1 =>
+        resume() with (total + weight_value(w))
+
+export program landing[Word : Nat](
+    log_weights : Real[Fin Word], mean : Real[Fin Word], spread : Real[Fin Word], observed : Real,
+) : Landing -> Landing
+    marginalize target : Word <- Categorical(logits=log_weights)
+        observe observed <- Normal(loc=mean[target], scale=spread[target])
+    return observed
+
+define landing_weight[Word : Nat](
+    log_weights : Real[Fin Word], mean : Real[Fin Word], spread : Real[Fin Word], observed : Real,
+) : Real * Real !{} =
+    handle score with weigh[Real](0.0) in
+        landing[Word](log_weights, mean, spread, observed)
 
 define one_target() : Bool !{} =
     let density <- landing_log_density[1]([1.0], 1.0, [4.0], 0.0, 5.5, [0.5], [0.25], [1.0], [0.25])
@@ -101,6 +122,29 @@ test "one target gives the normal log density with distance-dependent shift and 
 
 test "two targets with unequal spreads give the weighted mixture density" [numbers=float64] =
     expect two_targets() == -1.911415018302467 within 1e-12
+```
+
+```qvr
+define mixture_law(observed : Int, launch : Int, power : Int, third : Int) : Bool !{} =
+    let activation = [1.0, 2.0, 0.5 * real(third)]
+    let centers = [0.0, 6.0, 9.0]
+    let shift_intercept = [0.5, -0.5, 0.25]
+    let shift_slope = [0.25, 0.5, 0.125]
+    let spread_intercept = [1.0, 0.5, 0.75]
+    let spread_slope = [0.5, 0.25, 0.125]
+    let at = real(observed)
+    let from = real(launch)
+    let density <- landing_log_density[3](activation, real(power), centers, from, at, shift_intercept, shift_slope, spread_intercept, spread_slope)
+    let log_weights <- target_log_weights[3](activation, real(power))
+    let distance = abs(centers - from)
+    let mean = centers + shift_intercept - shift_slope * distance
+    let spread = spread_intercept + spread_slope * distance
+    let standardized = (at - mean) / spread
+    let closed = logsumexp(log_weights - 0.5 * standardized * standardized - log(spread)) - 0.9189385332046727
+    return abs(density - closed) < 1e-12
+
+property "the marginalized landing program has the weighted normal mixture density" [numbers=float64] forall (observed : Int in [-2, 3, 7, 12], launch : Int in [0, 5], power : Int in [0, 1, 2], third : Int in [0, 1]) =
+    expect mixture_law(observed, launch, power, third)
 ```
 
 ## References

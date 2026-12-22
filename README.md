@@ -4,9 +4,9 @@ Many theories of the mind and brain take the form of a model of the process that
 
 The packages are [literate programs](https://quivers.dev/reference/qvr/literate-modules/). Each module states its definitions mathematically, gives the source of each, and includes tests that `qvr test` checks.
 
-## Getting started
-
 The collection covers three kinds of process: the accumulation of evidence toward a choice, the control of eye movements and of self-paced presentation in reading, and the dynamics of interacting neural populations. Each member implements particular published models of its kind, which its README lists. General coverage of any of the three fields, such as hierarchical fitting of choice models or reference fits of the reading models, is outside the collection.
+
+## Getting started
 
 Use Python 3.14 and Quivers 0.95.0 with its `layers` extra, the versions that the checks in this repository install. From a checkout, run `qvr ci layout` at the workspace root to check the member manifests and list the members. Then run `qvr ci source --member accumulator_deadline` to check the linked client. The command stages the client's dependencies, builds it against the `accumulators` member by path and runs its one test. The expected result is a successful build and one passing test. The client is [Scoring two candidate accumulators](examples/accumulator_deadline/src/accumulator_deadline.qvr.md).
 
