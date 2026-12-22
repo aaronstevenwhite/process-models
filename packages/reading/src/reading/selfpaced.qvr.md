@@ -23,7 +23,6 @@ import chronometry.events as E
 import chronometry.laws as Latency
 import reading as R
 import std.data as D
-import std.math as M
 
 export define reveal_clock[Region : Nat](intervals : Real[Fin Region]) : Real[Fin Region] !{} =
     return cumsum(intervals) - intervals
@@ -36,28 +35,26 @@ export define timeout(deadline : Real) : C.Duration !{} =
 #! One trial: the reading time of each region is a draw from the law, and a
 #! region whose deadline passed (`status` 1) is right-censored there. The
 #! program returns the onset of each region.
-export module Trials(L : C.LatencyLaw)
-    export program trial[Region : Nat](
-        parameters : L.Params, times : Real[Fin Region], status : Int[Fin Region],
-    ) : Region -> Region
-        let law <- L.law(parameters)
-        observe times : Region <- law [cens=status]
-        let onsets <- reveal_clock(times)
-        return onsets
+export program trial[Region : Nat](
+    law : Sampleable[Real], times : Real[Fin Region], status : Int[Fin Region],
+) : Region -> Region
+    observe times : Region <- law [cens=status]
+    let onsets <- reveal_clock(times)
+    return onsets
 
-    export define trial_score[Region : Nat](
-        parameters : L.Params, times : Real[Fin Region], status : Int[Fin Region],
-    ) : Real !{} =
-        let run <- weighed[Region](parameters, times, status)
-        return run[1]
+#! The log likelihood of one trial under the law `L` with `parameters`.
+export define trial_score[Region : Nat](
+    module L : C.LatencyLaw, parameters : L.Params, times : Real[Fin Region], status : Int[Fin Region],
+) : Real !{} =
+    let law <- L.law(parameters)
+    let run <- weighed[Region](law, times, status)
+    return run[1]
 
-    define weighed[Region : Nat](
-        parameters : L.Params, times : Real[Fin Region], status : Int[Fin Region],
-    ) : Real[Fin Region] * Real !{} =
-        handle score with R.weigh[Real[Fin Region]](0.0) in
-            trial[Region](parameters, times, status)
-
-export module LogNormalTrials = Trials(Latency.LogNormalLaw)
+define weighed[Region : Nat](
+    law : Sampleable[Real], times : Real[Fin Region], status : Int[Fin Region],
+) : Real[Fin Region] * Real !{} =
+    handle score with R.weigh[Real[Fin Region]](0.0) in
+        trial[Region](law, times, status)
 ```
 
 ## Example
@@ -84,7 +81,7 @@ test "a deadline is a lower bound on the reading time" [numbers=float64] =
     expect timeout_fixture()
 
 define trial_fixture() : Real !{} =
-    LogNormalTrials.trial_score[3]({mu = 0.0, sigma = 1.0}, [1.0, 1.0, 1.0], [0, 1, 1])
+    trial_score[3](Latency.LogNormalLaw, {mu = 0.0, sigma = 1.0}, [1.0, 1.0, 1.0], [0, 1, 1])
 
 test "a trial whose last two regions reach the deadline scores one density and two survivals" [numbers=float64] =
     expect trial_fixture() == -2.305232894324563 within 1e-12
@@ -92,20 +89,16 @@ test "a trial whose last two regions reach the deadline scores one density and t
 define trial_tie(first : Int, second : Int) : Bool !{} =
     let times = [0.4, 1.7]
     let status = [first, second]
-    let program_score <- LogNormalTrials.trial_score[2]({mu = 0.1, sigma = 0.6}, times, status)
-    let one <- region_score(times[0], first)
-    let two <- region_score(times[1], second)
-    return abs(program_score - one - two) < 1e-12
-
-define region_score(time : Real, status : Int) : Real !{} =
-    let duration <- region_duration(time, status)
-    let scored <- E.score(Latency.LogNormalLaw, {mu = 0.1, sigma = 0.6}, duration)
-    case scored
-        D.Ok(value) =>
-            return value
-        D.Err(_) =>
-            let nothing <- M.nan()
-            return nothing
+    let program_score <- trial_score[2](Latency.LogNormalLaw, {mu = 0.1, sigma = 0.6}, times, status)
+    let one_duration <- region_duration(times[0], first)
+    let two_duration <- region_duration(times[1], second)
+    let one <- E.score(Latency.LogNormalLaw, {mu = 0.1, sigma = 0.6}, one_duration)
+    let two <- E.score(Latency.LogNormalLaw, {mu = 0.1, sigma = 0.6}, two_duration)
+    case (one, two)
+        (D.Ok(a), D.Ok(b)) =>
+            return abs(program_score - a - b) < 1e-12
+        _ =>
+            return false
 
 define region_duration(time : Real, status : Int) : C.Duration !{} =
     if status == 1 then

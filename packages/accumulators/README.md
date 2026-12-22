@@ -8,10 +8,10 @@ The module is a [literate program](https://quivers.dev/reference/qvr/literate-mo
 
 Given the parameters of a diffusion or of a set of ballistic accumulators, the package returns the log joint density of an observed response and its latency, or the log probability that no response occurred by a deadline. It does not fit parameters or simulate trials.
 
-Use Python 3.14 or later and Quivers >=0.95 with its `layers` extra. In a checkout of this workspace, set the `accumulators` dependency of your project to the path of this package, for instance `accumulators = { path = "../../packages/accumulators" }` from a client in the workspace's `examples` directory, and run `qvr lock`. From the registry, install Quivers and run `qvr add` with the publisher-qualified name of the package from the directory that contains your project's `qvr.toml`.
+Use Python 3.14 or later and Quivers >=0.96 with its `layers` extra. In a checkout of this workspace, set the `accumulators` dependency of your project to the path of this package, for instance `accumulators = { path = "../../packages/accumulators" }` from a client in the workspace's `examples` directory, and run `qvr lock`. From the registry, install Quivers and run `qvr add` with the publisher-qualified name of the package from the directory that contains your project's `qvr.toml`.
 
 ```sh
-python -m pip install 'quivers[layers]>=0.95'
+python -m pip install 'quivers[layers]>=0.96'
 qvr add @aaronstevenwhite.io/accumulators
 ```
 
@@ -47,7 +47,7 @@ The tests run in float64. They compare the ballistic density, cumulative probabi
 
 ## Versions
 
-The manifest identifies the initial development version, 0.1.0, which requires Quivers >=0.95. No release of the workspace has been tagged. See the [changelog](CHANGELOG.md) for changes and migration notes.
+The manifest identifies the initial development version, 0.1.0, which requires Quivers >=0.96. No release of the workspace has been tagged. See the [changelog](CHANGELOG.md) for changes and migration notes.
 
 ## License
 

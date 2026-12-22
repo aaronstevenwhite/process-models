@@ -1,7 +1,7 @@
 [package]
 name = "reading"
 version = "0.1.0"
-quivers = ">=0.95"
+quivers = ">=0.96"
 modules = ["reading", "reading.paradigms", "reading.fixations", "reading.selfpaced", "reading.links", "reading.sequences", "reading.targeting", "reading.activation", "reading.jumps"]
 description = "Measures of eye movements and self-paced reading, likelihoods for fixations, and parts of models that generate fixations."
 source = "src"

@@ -44,8 +44,6 @@ import reading.examples.ez_reader as Z
 import std.data as D
 import std.math as M
 
-export instance random : Random
-
 export record Fixation {word : Int, location : Real, onset : Real, duration : Real}
 export record Timer {word : Int, deadline : Real}
 export record Flight {active : Bool, destination : Real, deadline : Real}
@@ -56,33 +54,60 @@ export family Phase : Type
     constructor Familiarity : Phase
     constructor Access : Phase
 
-export record State {time : Real, gaze : Real, viewed : Int, onset : Real, phase : Phase, lexical : Timer, integration : Timer, labile : Timer, committed : Timer, flight : Flight, seen : Real, sights : D.List[Sight], repairing_through : Int, finished : Bool, emitted : Bool, last : Fixation}
+export record State {time : Real, gaze : Real, viewed : Int, onset : Real, phase : Phase, lexical : D.Option[Timer], integration : D.Option[Timer], labile : D.Option[Timer], committed : D.Option[Timer], flight : Flight, seen : Real, sights : D.List[Sight], repairing_through : D.Option[Int], finished : Bool, emitted : Bool, last : Fixation}
+
+#! Which of the six competing processes ends first, in the order that
+#! breaks a tie between equal deadlines.
+export family Ending : Type
+    constructor Launch : Ending
+    constructor Land : Ending
+    constructor Arrive : Ending
+    constructor Commit : Ending
+    constructor Integrate : Ending
+    constructor Lexical : Ending
 
 export record Noise {lexical : Real, integration : Real, motor : Real, choice : Real, failure : Real, landing : Real}
 
-export define draw_noise() : Noise !{random} =
-    let shape <- Z.gamma_shape()
-    let lexical <- perform random.sample[Real](site("ez.lexical"), Gamma(concentration=shape, rate=shape))
-    let integration <- perform random.sample[Real](site("ez.integration"), Gamma(concentration=shape, rate=shape))
-    let motor <- perform random.sample[Real](site("ez.motor"), Gamma(concentration=shape, rate=shape))
-    let choice <- perform random.sample[Real](site("ez.choice"), Uniform(low=0.0, high=1.0))
-    let failure <- perform random.sample[Real](site("ez.failure"), Uniform(low=0.0, high=1.0))
-    let landing <- perform random.sample[Real](site("ez.landing"), Normal(loc=0.0, scale=1.0))
-    return {lexical = lexical, integration = integration, motor = motor, choice = choice, failure = failure, landing = landing}
+#! The packets of `Event` events from the six drawn components.
+export define packed[Event : Nat](
+    lexical : Real[Fin Event], integration : Real[Fin Event], motor : Real[Fin Event],
+    choice : Real[Fin Event], failure : Real[Fin Event], landing : Real[Fin Event],
+) : Noise[Fin Event] !{} =
+    let packets : Noise[Fin Event] = for i : Fin Event. {lexical = lexical[i], integration = integration[i], motor = motor[i], choice = choice[i], failure = failure[i], landing = landing[i]}
+    return packets
 
-export define timer(word : Int, deadline : Real) : Timer !{} =
-    return {word = word, deadline = deadline}
+#! A running timer for a word, due at `deadline`.
+export define timer(word : Int, deadline : Real) : D.Option[Timer] !{} =
+    let clocked : Timer = {word = word, deadline = deadline}
+    return D.Some(clocked)
 
-export define idle() : Timer !{} =
-    let infinity <- M.inf()
-    return {word = -1, deadline = infinity}
+#! A timer that is not running.
+export define idle() : D.Option[Timer] !{} =
+    return D.None
+
+#! When a timer ends: its deadline, or never if it is not running.
+export define due(clock : D.Option[Timer]) : Real !{} =
+    case clock
+        D.Some(clocked) =>
+            return clocked.deadline
+        D.None =>
+            let infinity <- M.inf()
+            return infinity
+
+export define running(clock : D.Option[Timer]) : Bool !{} =
+    case clock
+        D.Some(_) =>
+            return true
+        D.None =>
+            return false
 
 export define initial(p : Z.Params, gaze : Real, viewed : Int) : State !{} =
     let off <- idle()
+    let never <- M.inf()
     let lexical <- timer(0, p.visual_delay)
-    let flight : Flight = {active = false, destination = gaze, deadline = off.deadline}
+    let flight : Flight = {active = false, destination = gaze, deadline = never}
     let none : Fixation = {word = viewed, location = gaze, onset = 0.0, duration = 0.0}
-    return {time = 0.0, gaze = gaze, viewed = viewed, onset = 0.0, phase = Attention, lexical = lexical, integration = off, labile = off, committed = off, flight = flight, seen = gaze, sights = D.Nil, repairing_through = -1, finished = false, emitted = false, last = none}
+    return {time = 0.0, gaze = gaze, viewed = viewed, onset = 0.0, phase = Attention, lexical = lexical, integration = off, labile = off, committed = off, flight = flight, seen = gaze, sights = D.Nil, repairing_through = D.None, finished = false, emitted = false, last = none}
 
 export define current_fixation(s : State) : Fixation !{} =
     return {word = s.viewed, location = s.gaze, onset = s.onset, duration = s.time - s.onset}
@@ -91,15 +116,41 @@ define ended(s : State) : State !{} =
     let fixation <- current_fixation(s)
     return ((s \ emitted) \ last) ++ {emitted = true, last = fixation}
 
-define word_at[Count : Nat, Letter : Nat](words : (Z.Word[Letter])[Fin Count], ordinal : Int) : D.Option[Z.Word[Letter]] !{} =
-    if ordinal >= 0 && ordinal < length(words) then
-        return D.Some(words[ordinal])
-    else
-        return D.None
+family Due[Letter : Nat] : Type = {ordinal : Int, word : Z.Word[Letter]}
 
-define start_motor(p : Z.Params, s : State, target : Int, multiplier : Real) : Timer !{} =
+#! The word a running timer names, with its position, if it names one of
+#! the words.
+define due_word[Count : Nat, Letter : Nat](words : (Z.Word[Letter])[Fin Count], clock : D.Option[Timer]) : D.Option[Due[Letter]] !{} =
+    case clock
+        D.None =>
+            return D.None
+        D.Some(clocked) =>
+            let ordinal = clocked.word
+            if ordinal >= 0 && ordinal < length(words) then
+                let found : Due[Letter] = {ordinal = ordinal, word = words[ordinal]}
+                return D.Some(found)
+            else
+                return D.None
+
+#! Whether a word's integration has already failed once, so that it cannot
+#! fail again.
+define repaired(mark : D.Option[Int], ordinal : Int) : Bool !{} =
+    case mark
+        D.None =>
+            return false
+        D.Some(through) =>
+            return ordinal <= through
+
+define repair_mark(mark : D.Option[Int], ordinal : Int) : D.Option[Int] !{} =
+    case mark
+        D.None =>
+            return D.Some(ordinal)
+        D.Some(through) =>
+            return D.Some(max(ordinal, through))
+
+define start_motor(p : Z.Params, s : State, target : Int, multiplier : Real) : D.Option[Timer] !{} =
     let extra = select(target < s.viewed, p.regression_delay, 0.0)
-    return {word = target, deadline = s.time + p.labile_mean * multiplier + extra}
+    timer(target, s.time + p.labile_mean * multiplier + extra)
 
 define recover[Letter : Nat](
     p : Z.Params, s : State, failed : Z.Word[Letter], ordinal : Int, draws : Noise,
@@ -108,19 +159,22 @@ define recover[Letter : Nat](
     let off <- idle()
     let lexical <- timer(target, s.time + p.attention_mean * draws.lexical)
     let labile <- start_motor(p, s, target, draws.motor)
-    return ((((((s \ phase) \ lexical) \ labile) \ integration) \ repairing_through) ++ {phase = Attention, lexical = lexical, labile = labile, integration = off, repairing_through = max(ordinal, s.repairing_through)})
+    let mark <- repair_mark(s.repairing_through, ordinal)
+    return ((((((s \ phase) \ lexical) \ labile) \ integration) \ repairing_through) ++ {phase = Attention, lexical = lexical, labile = labile, integration = off, repairing_through = mark})
 
 define lexical_event[Count : Nat, Letter : Nat](
     p : Z.Params, words : (Z.Word[Letter])[Fin Count], s : State, draws : Noise,
 ) : State !{} =
-    let entry <- word_at[Count, Letter](words, s.lexical.word)
+    let entry <- due_word[Count, Letter](words, s.lexical)
     case entry
         D.None =>
             return s
-        D.Some(word) =>
-            let ordinal = s.lexical.word
+        D.Some(named) =>
+            let word = named.word
+            let ordinal = named.ordinal
             let upcoming = ordinal + 1
-            let predicted = select(s.integration.word < 0, word.predictability, 0.0)
+            let integrating <- running(s.integration)
+            let predicted = select(integrating, 0.0, word.predictability)
             case s.phase
                 Attention =>
                     let mean <- Z.familiarity_mean[Letter](p, word, s.seen, predicted)
@@ -136,10 +190,10 @@ define lexical_event[Count : Nat, Letter : Nat](
                     else
                         return (((s \ phase) \ lexical) ++ {phase = Access, lexical = lexical})
                 Access =>
-                    let previous <- word_at[Count, Letter](words, s.integration.word)
+                    let previous <- due_word[Count, Letter](words, s.integration)
                     case previous
                         D.Some(failed) =>
-                            recover[Letter](p, s, failed, s.integration.word, draws)
+                            recover[Letter](p, s, failed.word, failed.ordinal, draws)
                         D.None =>
                             let integration <- timer(ordinal, s.time + word.integration_mean * draws.integration)
                             if upcoming < length(words) then
@@ -152,13 +206,15 @@ define lexical_event[Count : Nat, Letter : Nat](
 define integration_event[Count : Nat, Letter : Nat](
     p : Z.Params, words : (Z.Word[Letter])[Fin Count], s : State, draws : Noise,
 ) : State !{} =
-    let ordinal = s.integration.word
-    let entry <- word_at[Count, Letter](words, ordinal)
+    let entry <- due_word[Count, Letter](words, s.integration)
     case entry
         D.None =>
             return s
-        D.Some(word) =>
-            if ordinal > s.repairing_through && draws.failure < word.rapid_failure then
+        D.Some(named) =>
+            let word = named.word
+            let ordinal = named.ordinal
+            let settled <- repaired(s.repairing_through, ordinal)
+            if not settled && draws.failure < word.rapid_failure then
                 let result <- recover[Letter](p, s, word, ordinal, draws)
                 return result
             else
@@ -172,23 +228,24 @@ define integration_event[Count : Nat, Letter : Nat](
                     return integrated
 
 define launch_event[Count : Nat, Letter : Nat](p : Z.Params, words : (Z.Word[Letter])[Fin Count], s : State, draws : Noise) : State !{} =
-    let target <- word_at[Count, Letter](words, s.committed.word)
+    let target <- due_word[Count, Letter](words, s.committed)
     case target
         D.None =>
             return s
-        D.Some(word) =>
+        D.Some(named) =>
+            let word = named.word
             let off <- idle()
             let landing_point <- Z.landing(p, s.gaze, word.center, max(1.0, s.time - s.onset), draws.landing)
             let launched <- ended(s)
             return (((launched \ committed) \ flight) ++ {committed = off, flight = {active = true, destination = landing_point, deadline = s.time + p.flight_time}})
 
 define landing_event[Count : Nat, Letter : Nat](p : Z.Params, words : (Z.Word[Letter])[Fin Count], s : State, draws : Noise) : State !{} =
-    let off <- idle()
+    let never <- M.inf()
     let gaze = s.flight.destination
     let viewed <- Z.nearest[Count, Letter](words, gaze)
     let arrival : Sight = {gaze = gaze, arrival = s.time + p.visual_delay}
     let sights <- D.append(s.sights, D.Cons(arrival, D.Nil))
-    let now = ((((((s \ gaze) \ viewed) \ onset) \ flight) \ sights) ++ {gaze = gaze, viewed = viewed, onset = s.time, flight = {active = false, destination = gaze, deadline = off.deadline}, sights = sights})
+    let now = ((((((s \ gaze) \ viewed) \ onset) \ flight) \ sights) ++ {gaze = gaze, viewed = viewed, onset = s.time, flight = {active = false, destination = gaze, deadline = never}, sights = sights})
     let word = words[viewed]
     let chance = min(1.0, abs(word.center - gaze) * p.refixation_slope)
     if draws.choice < chance then
@@ -214,34 +271,37 @@ define sight_event(s : State) : State !{} =
 
 export define next_event[Count : Nat, Letter : Nat](p : Z.Params, words : (Z.Word[Letter])[Fin Count], state : State, draws : Noise) : State !{} =
     let s = (state \ emitted) ++ {emitted = false}
-    let integration = s.integration.deadline
-    let lexical = s.lexical.deadline
-    let launch = s.committed.deadline
+    let integration <- due(s.integration)
+    let lexical <- due(s.lexical)
+    let launch <- due(s.committed)
     let landing_time = s.flight.deadline
-    let labile = max(s.labile.deadline, s.time)
-    let motor_free = s.committed.word < 0 && not s.flight.active
+    let programmed <- due(s.labile)
+    let labile = max(programmed, s.time)
+    let committing <- running(s.committed)
+    let motor_free = not committing && not s.flight.active
     let sight <- next_sight(s)
     let infinity <- M.inf()
     let deadlines = [launch, landing_time, sight, select(motor_free, labile, infinity), integration, lexical]
-    let first = argmin(deadlines)
-    if first == 0 then
-        launch_event[Count, Letter](p, words, ((s \ time) ++ {time = launch}), draws)
-    else
-        if first == 1 then
+    let events = [Launch, Land, Arrive, Commit, Integrate, Lexical]
+    case events[argmin(deadlines)]
+        Launch =>
+            launch_event[Count, Letter](p, words, ((s \ time) ++ {time = launch}), draws)
+        Land =>
             landing_event[Count, Letter](p, words, ((s \ time) ++ {time = landing_time}), draws)
-        else
-            if first == 2 then
-                sight_event(s)
-            else
-                if first == 3 then
+        Arrive =>
+            sight_event(s)
+        Commit =>
+            case s.labile
+                D.Some(planned) =>
                     let off <- idle()
-                    let committed <- timer(s.labile.word, labile + p.committed_mean * draws.motor)
+                    let committed <- timer(planned.word, labile + p.committed_mean * draws.motor)
                     return ((((s \ time) \ labile) \ committed) ++ {time = labile, labile = off, committed = committed})
-                else
-                    if first == 4 then
-                        integration_event[Count, Letter](p, words, ((s \ time) ++ {time = integration}), draws)
-                    else
-                        lexical_event[Count, Letter](p, words, ((s \ time) ++ {time = lexical}), draws)
+                D.None =>
+                    return (s \ time) ++ {time = labile}
+        Integrate =>
+            integration_event[Count, Letter](p, words, ((s \ time) ++ {time = integration}), draws)
+        Lexical =>
+            lexical_event[Count, Letter](p, words, ((s \ time) ++ {time = lexical}), draws)
 ```
 
 ## Examples
@@ -260,6 +320,21 @@ The fourth test lands the eyes on the second word, seven characters away, at 300
 export define unit_draws() : Noise !{} =
     return {lexical = 1.0, integration = 1.0, motor = 1.0, choice = 0.5, failure = 0.5, landing = 0.0}
 
+#! Whether a timer is running for `word`, due at `deadline`.
+define holds(clock : D.Option[Timer], word : Int, deadline : Real) : Bool !{} =
+    case clock
+        D.Some(clocked) =>
+            return clocked.word == word && clocked.deadline == deadline
+        D.None =>
+            return false
+
+define names(clock : D.Option[Timer], word : Int) : Bool !{} =
+    case clock
+        D.Some(clocked) =>
+            return clocked.word == word
+        D.None =>
+            return false
+
 define failure_fixture() : Bool !{} =
     let p <- Z.default_params()
     let first <- Z.fixture_word(0.0, 0.0, 1.0)
@@ -276,7 +351,13 @@ define failure_fixture() : Bool !{} =
     let late_integration <- timer(0, 290.0)
     let late_lexical <- timer(1, 300.0)
     let late <- next_event[2, 1](p, words, ((((((s \ time) \ lexical) \ integration) \ labile) \ committed) ++ {time = 273.0, lexical = late_lexical, integration = late_integration, labile = off, committed = committed}), draws)
-    return early.time == 197.5 && early.labile.word == 0 && early.labile.deadline == 322.5 && early.lexical.word == 0 && early.committed.word == -1 && late.time == 290.0 && late.labile.word == 0 && late.committed.word == 1 && late.committed.deadline == 298.0 && late.lexical.word == 0
+    let early_labile <- holds(early.labile, 0, 322.5)
+    let early_lexical <- names(early.lexical, 0)
+    let early_committed <- running(early.committed)
+    let late_labile <- names(late.labile, 0)
+    let late_committed <- holds(late.committed, 1, 298.0)
+    let late_attended <- names(late.lexical, 0)
+    return early.time == 197.5 && early_labile && early_lexical && not early_committed && late.time == 290.0 && late_labile && late_committed && late_attended
 
 define skip_fixture() : Bool !{} =
     let p <- Z.default_params()
@@ -294,7 +375,10 @@ define skip_fixture() : Bool !{} =
     let integration <- timer(0, 240.0)
     let blocked = (arriving \ integration) ++ {integration = integration}
     let unguessed <- next_event[3, 1](p, words, blocked, draws)
-    return guessed.lexical.deadline == 222.5 && skipped.labile.word == 2 && skipped.time == 222.5 && unguessed.lexical.deadline > 240.0 && abs(unguessed.lexical.deadline - (222.5 + 98.0 * pow(1.15, 7.0))) < 1e-9
+    let guessed_lexical <- due(guessed.lexical)
+    let skipped_labile <- names(skipped.labile, 2)
+    let unguessed_lexical <- due(unguessed.lexical)
+    return guessed_lexical == 222.5 && skipped_labile && skipped.time == 222.5 && unguessed_lexical > 240.0 && abs(unguessed_lexical - (222.5 + 98.0 * pow(1.15, 7.0))) < 1e-9
 
 define stalled_fixture() : Bool !{} =
     let p <- Z.default_params()
@@ -307,7 +391,10 @@ define stalled_fixture() : Bool !{} =
     let integration <- timer(0, 240.0)
     let waiting = (((s \ phase) \ lexical) \ integration) ++ {phase = Access, lexical = lexical, integration = integration}
     let regressed <- next_event[2, 1](p, words, waiting, draws)
-    return regressed.time == 230.0 && regressed.lexical.word == 0 && regressed.integration.word == -1 && regressed.labile.deadline == 385.0
+    let lexical_word <- names(regressed.lexical, 0)
+    let integrating <- running(regressed.integration)
+    let labile_due <- due(regressed.labile)
+    return regressed.time == 230.0 && lexical_word && not integrating && labile_due == 385.0
 
 test "integration failure cancels a labile command and preserves a committed command" [numbers=float64] =
     expect failure_fixture()
@@ -335,8 +422,10 @@ define delayed_sight_fixture() : Bool !{} =
     let landed_late <- next_event[2, 1](p, words, late, draws)
     let seen_late <- next_event[2, 1](p, words, landed_late, draws)
     let started_late <- next_event[2, 1](p, words, seen_late, draws)
-    let before = landed_early.time == 300.0 && landed_early.gaze == 7.0 && landed_early.seen == 0.0 && started_early.time == 320.0 && abs(started_early.lexical.deadline - (320.0 + 98.0 * pow(1.15, 7.0))) < 1e-9
-    let after = seen_late.time == 350.0 && seen_late.seen == 7.0 && started_late.time == 360.0 && started_late.lexical.deadline == 458.0
+    let early_due <- due(started_early.lexical)
+    let late_due <- due(started_late.lexical)
+    let before = landed_early.time == 300.0 && landed_early.gaze == 7.0 && landed_early.seen == 0.0 && started_early.time == 320.0 && abs(early_due - (320.0 + 98.0 * pow(1.15, 7.0))) < 1e-9
+    let after = seen_late.time == 350.0 && seen_late.seen == 7.0 && started_late.time == 360.0 && late_due == 458.0
     return before && after
 
 test "the distance for the familiarity check is measured from the gaze that has reached the brain" [numbers=float64] =

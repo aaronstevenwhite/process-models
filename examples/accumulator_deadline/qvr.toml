@@ -1,7 +1,7 @@
 [package]
 name = "accumulator_deadline"
 version = "0.1.0"
-quivers = ">=0.95"
+quivers = ">=0.96"
 source = "src"
 modules = ["accumulator_deadline"]
 

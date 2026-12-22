@@ -29,13 +29,13 @@ export family Status : Type
 
 export family Scanpath[Event : Nat] : Type = {fixations : E.Fixation[Fin Event], recorded : Int, end_time : Real, status : Status}
 
-define check_word[Letter : Nat](valid : Bool, p : Z.Params, word : Z.Word[Letter]) : Bool !{} =
+define check_word[Letter : Nat](p : Z.Params, word : Z.Word[Letter]) : Bool !{} =
     let finite <- M.finite(word.center + word.log_frequency + word.integration_mean)
     let infinity <- M.inf()
     let letters = sum(real(word.present))
     let unbounded = sum(real(word.present) * (1.0 - real(abs(word.letters) < infinity)))
     let mean <- Z.lexical_mean(p, word.log_frequency, word.predictability)
-    return valid && finite && letters > 0.0 && unbounded == 0.0 && mean > 0.0 && word.integration_mean > 0.0 && word.predictability >= 0.0 && word.predictability <= 1.0 && word.rapid_failure >= 0.0 && word.rapid_failure <= 1.0 && word.return_to_source >= 0.0 && word.return_to_source <= 1.0
+    return finite && letters > 0.0 && unbounded == 0.0 && mean > 0.0 && word.integration_mean > 0.0 && word.predictability >= 0.0 && word.predictability <= 1.0 && word.rapid_failure >= 0.0 && word.rapid_failure <= 1.0 && word.return_to_source >= 0.0 && word.return_to_source <= 1.0
 
 define valid_params(p : Z.Params) : Bool !{} =
     let finite <- M.finite(p.alpha1 + p.alpha2 + p.alpha3 + p.acuity + p.delta + p.visual_delay + p.attention_mean + p.labile_mean + p.committed_mean + p.flight_time + p.regression_delay + p.preferred_length + p.bias_intercept + p.bias_divisor + p.error_intercept + p.error_slope + p.refixation_slope)
@@ -69,16 +69,18 @@ where
         else
             return kept
 
-define random_step[Count : Nat, Letter : Nat](p : Z.Params, words : (Z.Word[Letter])[Fin Count], state : E.State) : E.State !{E.random} =
+#! One step of the run: the next event under one packet of noise, or no
+#! change once the last word has been integrated.
+export define advance[Count : Nat, Letter : Nat](p : Z.Params, words : (Z.Word[Letter])[Fin Count], state : E.State, draws : E.Noise) : E.State !{} =
     if state.finished then
         return (state \ emitted) ++ {emitted = false}
     else
-        let draws <- E.draw_noise()
         E.next_event[Count, Letter](p, words, state, draws)
 
-export define simulate[Event : Nat, Count : Nat, Letter : Nat](p : Z.Params, words : (Z.Word[Letter])[Fin Count], initial_gaze : Real) : Scanpath[Event] !{E.random} =
+#! The run under given packets of noise, one packet for each event.
+export define run_with[Event : Nat, Count : Nat, Letter : Nat](p : Z.Params, words : (Z.Word[Letter])[Fin Count], initial_gaze : Real, packets : E.Noise[Fin Event]) : Scanpath[Event] !{} =
     let params_ok <- valid_params(p)
-    let checked <- traverse(words, word -> check_word(true, p, word))
+    let checked <- traverse(words, word -> check_word(p, word))
     let words_ok = sum(real(checked)) == real(length(words))
     let gaze_ok <- M.finite(initial_gaze)
     if length(words) == 0 || not params_ok || not words_ok || not gaze_ok then
@@ -87,9 +89,26 @@ export define simulate[Event : Nat, Count : Nat, Letter : Nat](p : Z.Params, wor
     else
         let viewed <- Z.nearest[Count, Letter](words, initial_gaze)
         let start <- E.initial(p, initial_gaze, viewed)
-        let steps = for i : Fin Event. i
-        let states <- scan(steps, start, state -> step -> random_step(p, words, state))
+        let states <- scan(packets, start, state -> draws -> advance(p, words, state, draws))
         collect[Event](start, states)
+
+object Run : FinSet 1
+
+#! E-Z Reader as a program: each of the six components of the noise is
+#! drawn independently on the plate of `Event` events (three gamma
+#! multipliers with mean one, two uniform numbers and a standard normal
+#! landing error), and the events run under the drawn packets.
+export program simulate[Event : Nat, Count : Nat, Letter : Nat](p : Z.Params, words : (Z.Word[Letter])[Fin Count], initial_gaze : Real) : Run -> Run
+    let shape <- Z.gamma_shape()
+    let lexical : Event <- sample Gamma(concentration=shape, rate=shape)
+    let integration : Event <- sample Gamma(concentration=shape, rate=shape)
+    let motor : Event <- sample Gamma(concentration=shape, rate=shape)
+    let choice : Event <- sample Uniform(low=0.0, high=1.0)
+    let failure : Event <- sample Uniform(low=0.0, high=1.0)
+    let landing : Event <- sample Normal(loc=0.0, scale=1.0)
+    let packets <- E.packed(lexical, integration, motor, choice, failure, landing)
+    let path <- run_with(p, words, initial_gaze, packets)
+    return path
 ```
 
 ## Using the result
@@ -105,22 +124,13 @@ The first two tests replace the random draws with the fixed packet of [the event
 The first saccade is launched after 50 ms of delay, 98 ms for $L_1$, 125 ms for $M_1$ and 25 ms for $M_2$, that is, at $50 + 98 + 125 + 25 = 298$ ms, and the second fixation begins 25 ms later at the center of the second word. This launch is the seventh event. A run of six events thus ends at 273 ms and records no fixation, a run of seven records the first fixation and stops at the limit, and a run of forty is completed with two fixations. For the second fixation the test checks the word, the onset and the location. It also checks the duration, $98 \cdot 1.15^7 - 51 \approx 209.68$ ms, and the time at which the run ends, $222.5 + 98 \cdot 1.15^7 + 49.5$ ms, each to within $10^{-9}$.
 
 ```qvr
-define fixed_step[Count : Nat, Letter : Nat](p : Z.Params, words : (Z.Word[Letter])[Fin Count], state : E.State, draws : E.Noise) : E.State !{} =
-    if state.finished then
-        return (state \ emitted) ++ {emitted = false}
-    else
-        E.next_event[Count, Letter](p, words, state, draws)
-
 define fixed_path[Event : Nat]() : Scanpath[Event] !{} =
     let p <- Z.default_params()
     let first <- Z.fixture_word(0.0, 0.0, 0.0)
     let second <- Z.fixture_word(7.0, 0.0, 0.0)
     let words = [first, second]
     let draws <- E.unit_draws()
-    let start <- E.initial(p, 0.0, 0)
-    let steps = for i : Fin Event. i
-    let states <- scan(steps, start, state -> step -> fixed_step(p, words, state, draws))
-    collect[Event](start, states)
+    run_with[Event, 2, 1](p, words, 0.0, for i : Fin Event. draws)
 
 define default_fixture() : Bool !{} =
     let path <- fixed_path[40]()
@@ -152,17 +162,19 @@ test "a run that reaches its largest number of events omits the fixation in prog
 The third test passes four inputs to `simulate`: an empty line, a word whose only present letter is infinite, an infinite gaze, and a word with one finite letter and an infinite padded letter. The first three are refused, and the fourth is accepted, which a budget of zero events reports as `EventLimit`.
 
 ```qvr
-define invalid_fixture() : Bool !{E.random} =
+define invalid_fixture() : Bool !{} =
     let p <- Z.default_params()
     let word <- Z.fixture_word(0.0, 0.0, 0.0)
     let infinity <- M.inf()
     let broken : Z.Word[1] = {center = 0.0, letters = [infinity], present = [true], log_frequency = 0.0, predictability = 0.0, integration_mean = 25.0, rapid_failure = 0.0, return_to_source = 1.0}
     let padded : Z.Word[2] = {center = 0.0, letters = [0.0, infinity], present = [true, false], log_frequency = 0.0, predictability = 0.0, integration_mean = 25.0, rapid_failure = 0.0, return_to_source = 1.0}
     let none : (Z.Word[1])[Fin 0] = for i : Fin 0. word
-    let empty <- simulate[4, 0, 1](p, none, 0.0)
-    let unbounded <- simulate[4, 1, 1](p, [broken], 0.0)
-    let away <- simulate[4, 1, 1](p, [word], infinity)
-    let accepted <- simulate[0, 1, 2](p, [padded], 0.0)
+    let draws <- E.unit_draws()
+    let packets = for i : Fin 4. draws
+    let empty <- run_with[4, 0, 1](p, none, 0.0, packets)
+    let unbounded <- run_with[4, 1, 1](p, [broken], 0.0, packets)
+    let away <- run_with[4, 1, 1](p, [word], infinity, packets)
+    let accepted <- run_with[0, 1, 2](p, [padded], 0.0, for i : Fin 0. draws)
     case (empty.status, unbounded.status, away.status, accepted.status)
         (InvalidInput, InvalidInput, InvalidInput, EventLimit) =>
             return empty.recorded == 0
@@ -171,6 +183,34 @@ define invalid_fixture() : Bool !{E.random} =
 
 test "invalid words, gaze and an empty line are refused and padding is ignored" [numbers=float64] =
     expect invalid_fixture()
+
+#! On two one-letter words seven characters apart, the first fixation ends
+#! at the first launch, after the fixed delay of 50 ms and the stages L1, M1
+#! and M2, whose gamma multipliers come from three different packets. Its
+#! duration thus has mean 50 + 98 + 125 + 25 = 298 ms and standard deviation
+#! 0.22 * sqrt(98^2 + 125^2 + 25^2) = 35.37 ms; a seeded run must complete
+#! with a first fixation within four standard deviations of the mean.
+define first_duration[Event : Nat](path : Scanpath[Event]) : Real !{} =
+    case path.status
+        Completed =>
+            return path.fixations[0].duration
+        _ =>
+            let never <- M.inf()
+            return never
+
+#! A program runs `simulate` as a call, which keeps it one checked
+#! program rather than inlining its body (code-fixes c14).
+program seeded_first() : Run -> Run
+    let p <- Z.default_params()
+    let first <- Z.fixture_word(0.0, 0.0, 0.0)
+    let second <- Z.fixture_word(7.0, 0.0, 0.0)
+    let words = [first, second]
+    let path <- simulate[60, 2, 1](p, words, 0.0)
+    let duration <- first_duration(path)
+    return duration
+
+test "a seeded run of the drawn simulation completes with a first fixation near its mean of 298 ms" [numbers=float64, seed=5] =
+    expect seeded_first() == 298.0 within 141.5
 ```
 
 ## References

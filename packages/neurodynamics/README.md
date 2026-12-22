@@ -13,7 +13,7 @@ In a checkout, set the `neurodynamics` dependency of your project to the path of
 For a published version, install Quivers with the `layers` extra using Python 3.14 or later, and run `qvr add` with the package's publisher-qualified name from the directory containing your project's `qvr.toml`.
 
 ```sh
-python -m pip install 'quivers[layers]>=0.95'
+python -m pip install 'quivers[layers]>=0.96'
 qvr add @aaronstevenwhite.io/neurodynamics
 ```
 
@@ -47,7 +47,7 @@ These checks establish the worked values and properties stated beside each test.
 
 ## Versions
 
-The manifest identifies version 0.1.0 and requires Quivers >=0.95. The package can be used from a checkout by path, and the publisher-qualified name resolves only for a version that has been published to the registry. See the [changelog](CHANGELOG.md) for changes and migration notes.
+The manifest identifies version 0.1.0 and requires Quivers >=0.96. The package can be used from a checkout by path, and the publisher-qualified name resolves only for a version that has been published to the registry. See the [changelog](CHANGELOG.md) for changes and migration notes.
 
 ## License
 

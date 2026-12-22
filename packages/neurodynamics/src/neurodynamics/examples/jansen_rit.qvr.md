@@ -208,13 +208,18 @@ define quiet() : ColumnDrive !{} =
 define stellate_noise() : ColumnDrive !{} =
     return {stellate = 2.0, pyramidal = 0.0}
 
-define long_grid() : Real[Fin 20001] !{} =
-    return for t : Fin 20001. 0.05 * real(t)
+define long_grid() : Real[Fin 160001] !{} =
+    return for t : Fin 160001. 0.05 * real(t)
 
-object Steps : FinSet 20000
+object Steps : FinSet 160000
 
 #! The disconnected column under a noisy stellate drive, its innovations
 #! drawn as latents of the program.
+#! At step 0.05 the Euler-Maruyama chain's stationary variance is
+#! 1.0263153458419736 (a discrete Lyapunov equation), and the mean square
+#! over the last 80000 steps has standard error 0.0358 (exact Gaussian
+#! autocovariances); the tolerance is four standard errors, so a noise
+#! scale 10% too large (variance 1.2418) fails.
 program stationary_power() : Column -> Column
     let first : Steps <- sample Normal(loc=0.0, scale=1.0)
     let second : Steps <- sample Normal(loc=0.0, scale=1.0)
@@ -227,7 +232,7 @@ program stationary_power() : Column -> Column
     return power
 
 test "a disconnected filter under white noise of scale 2 has stationary variance 1" [numbers=float64, seed=31] =
-    expect stationary_power() == 1.0 within 0.25
+    expect stationary_power() == 1.0263153458419736 within 0.1433
 ```
 
 ## References

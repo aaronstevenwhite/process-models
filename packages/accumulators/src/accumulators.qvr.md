@@ -169,7 +169,6 @@ export define ballistic_passage(p : Ballistic, elapsed : Real) : D.Result[O.Prob
 ```
 
 ```qvr
-export instance random : Random
 
 #! The finishing time of one accumulator, a law on the extended half line
 #! (0, +inf]. Its density integrates to Phi(v/s), the probability of a
@@ -235,13 +234,12 @@ export program ballistic_race[Clock : Nat](
     observe elapsed : Clock <- BallisticFinish(threshold=thresholds, start_range=start_ranges, drift=drifts, drift_sd=spreads) [cens=status]
     return elapsed
 
-define race_weight[Clock : Nat](clocks : Ballistic[Fin Clock], elapsed : Real, winner : Int) : Real[Fin Clock] * Real !{} =
+define race_weight[Clock : Nat](clocks : Ballistic[Fin Clock], elapsed : Real, status : Int[Fin Clock]) : Real[Fin Clock] * Real !{} =
     let thresholds = map(clocks, clock -> clock.threshold)
     let start_ranges = map(clocks, clock -> clock.start_range)
     let drifts = map(clocks, clock -> clock.drift)
     let spreads = map(clocks, clock -> clock.drift_sd)
     let times = map(clocks, clock -> elapsed)
-    let status = for i : Fin Clock. select(int(i) == winner, 0, 1)
     handle score with weigh[Real[Fin Clock]](0.0) in
         ballistic_race[Clock](thresholds, start_ranges, drifts, spreads, times, status)
 
@@ -278,16 +276,24 @@ define first_finish[Clock : Nat](finish : Real[Fin Clock], delay : Real, deadlin
     else
         return R.Deadline(deadline)
 
-define race_score[Clock : Nat](clocks : Ballistic[Fin Clock], elapsed : Real, winner : Int) : D.Result[O.Problem, Real] !{} =
+#! The winner is observed at the decision time and every other clock is
+#! right-censored there; at a deadline every clock is right-censored.
+define race_score[Clock : Nat](clocks : Ballistic[Fin Clock], delay : Real, seen : R.Record) : D.Result[O.Problem, Real] !{} =
     let checked <- traverse(clocks, clock -> ballistic_valid(clock))
     if sum(real(checked)) < real(length(clocks)) then
         return D.Err(O.InvalidParameters)
     else
-        if winner >= length(clocks) then
-            return D.Err(O.InvalidObservation)
-        else
-            let run <- race_weight[Clock](clocks, elapsed, winner)
-            return D.Ok(run[1])
+        case seen
+            R.Finish(winner, time) =>
+                if winner >= length(clocks) then
+                    return D.Err(O.InvalidObservation)
+                else
+                    let status = for i : Fin Clock. select(int(i) == winner, 0, 1)
+                    let run <- race_weight[Clock](clocks, time - delay, status)
+                    return D.Ok(run[1])
+            R.Deadline(time) =>
+                let run <- race_weight[Clock](clocks, time - delay, for i : Fin Clock. 1)
+                return D.Ok(run[1])
 
 export define ballistic_score[Clock : Nat](clocks : Ballistic[Fin Clock], delay : Real, seen : R.Record) : D.Result[O.Problem, Real] !{} =
     let valid_delay <- M.finite(delay)
@@ -299,13 +305,13 @@ export define ballistic_score[Clock : Nat](clocks : Ballistic[Fin Clock], delay 
                 R.Finish(winner, time) =>
                     let valid <- C.positive(time)
                     if valid && winner >= 0 then
-                        race_score[Clock](clocks, time - delay, winner)
+                        race_score[Clock](clocks, delay, seen)
                     else
                         return D.Err(O.InvalidObservation)
                 R.Deadline(time) =>
                     let valid <- C.positive(time)
                     if valid then
-                        race_score[Clock](clocks, time - delay, -1)
+                        race_score[Clock](clocks, delay, seen)
                     else
                         return D.Err(O.InvalidObservation)
     else
@@ -454,8 +460,7 @@ define symmetric_wiener() : Bool !{} =
     let right <- wiener_score(params, Upper, 0.6)
     case (left, right)
         (D.Ok(a), D.Ok(b)) =>
-            let finite <- M.finite(a)
-            return finite && a == b
+            return a == b && abs(a + 0.8291914102961070) < 1e-12
         _ =>
             return false
 
@@ -780,18 +785,62 @@ test "seeded finishing runs fall below the conditional median half of the time" 
 test "seeded finishing runs fall below the third conditional quartile three quarters of the time" [numbers=float64, seed=43] =
     expect finish_fraction(4) == 0.75 within 0.03
 
-program race_frequency(cut : Real, winner : Int) : Draws -> Draws
+#! The same counts from 4000 draws of the declared law itself, which
+#! `BallisticFinish.sample` makes one at a time along a scan.
+define finish_tally(quartiles : Real[Fin 3], counts : Real[Fin 5]) : Real[Fin 5] !{random} =
+    let finish <- perform random.sample[Real](site("finish"), BallisticFinish(threshold=1.0, start_range=0.5, drift=1.0, drift_sd=1.0))
+    let finite = real(finish < 1e300)
+    return counts + [1.0 - finite, finite, finite * real(finish <= quartiles[0]), finite * real(finish <= quartiles[1]), finite * real(finish <= quartiles[2])]
+
+program sampled_fraction(which : Int) : Draws -> Draws
+    let quartiles = [0.40398411541001156, 0.6221102666354464, 1.131645818393079]
+    let counts <- scan(for i : Fin 4000. i, [0.0, 0.0, 0.0, 0.0, 0.0], counts -> step -> finish_tally(quartiles, counts))
+    let last = counts[3999]
+    let base = select(which == 0, 4000.0, last[1])
+    let fraction = last[which] / base
+    return fraction
+
+test "seeded draws of the passage law never finish as often as the atom at infinity" [numbers=float64, seed=31] =
+    expect sampled_fraction(0) == 0.15865525393145705 within 0.024
+
+test "seeded finishing draws fall below the first conditional quartile a quarter of the time" [numbers=float64, seed=37] =
+    expect sampled_fraction(2) == 0.25 within 0.03
+
+test "seeded finishing draws fall below the conditional median half of the time" [numbers=float64, seed=41] =
+    expect sampled_fraction(3) == 0.5 within 0.035
+
+test "seeded finishing draws fall below the third conditional quartile three quarters of the time" [numbers=float64, seed=43] =
+    expect sampled_fraction(4) == 0.75 within 0.03
+
+#! Each run makes the draws of 4000 races of two clocks and reads each race
+#! with `first_finish`, as `ballistic_outcome` does, with the deadline at
+#! `deadline`. It returns the fraction of races whose outcome is `which`: the
+#! winner's position, or -1 for the deadline.
+program race_outcomes(deadline : Real, which : Int) : Draws -> Draws
     let first_start : Draws <- sample Uniform(low=0.0, high=1.0)
-    let first_rate : Draws <- sample Normal(loc=1.0, scale=1.0)
+    let first_standard : Draws <- sample Normal(loc=0.0, scale=1.0)
     let second_start : Draws <- sample Uniform(low=0.0, high=1.0)
-    let second_rate : Draws <- sample Normal(loc=0.6, scale=0.8)
-    let first <- finish_times(1.0 + 0.0 * first_start, 0.5 + 0.0 * first_start, first_start, first_rate)
-    let second <- finish_times(1.2 + 0.0 * second_start, 0.3 + 0.0 * second_start, second_start, second_rate)
-    let earliest = min(first, second)
-    let won = select(winner == 0, real(first < second), real(second < first))
-    let frequency = select(winner < 0, mean(real(earliest > cut)), mean(won * real(earliest <= cut)))
+    let second_standard : Draws <- sample Normal(loc=0.0, scale=1.0)
+    let first <- finish_times(1.0 + 0.0 * first_start, 0.5 + 0.0 * first_start, first_start, 1.0 + first_standard)
+    let second <- finish_times(1.2 + 0.0 * second_start, 0.3 + 0.0 * second_start, second_start, 0.6 + 0.8 * second_standard)
+    let codes <- outcome_codes(first, second, deadline)
+    let frequency = mean(real(codes == which))
     return frequency
 
+define outcome_codes[Trial : Nat](first : Real[Fin Trial], second : Real[Fin Trial], deadline : Real) : Int[Fin Trial] !{} =
+    traverse(for t : Fin Trial. t, t -> outcome_code([first[t], second[t]], deadline))
+
+define outcome_code(finish : Real[Fin 2], deadline : Real) : Int !{} =
+    let seen <- first_finish[2](finish, 0.0, deadline)
+    case seen
+        R.Finish(winner, time) =>
+            return winner
+        R.Deadline(time) =>
+            return -1
+
+#! The probability that `winner` finishes first by `cut`, the integral of the
+#! race program's weight over the winning time by 20-point Gauss-Legendre
+#! quadrature.
 define finish_mass(winner : Int, cut : Real) : Real !{} =
     let first : Ballistic = {threshold = 1.0, start_range = 0.5, drift = 1.0, drift_sd = 1.0}
     let second : Ballistic = {threshold = 1.2, start_range = 0.3, drift = 0.6, drift_sd = 0.8}
@@ -801,32 +850,34 @@ define finish_mass(winner : Int, cut : Real) : Real !{} =
     return 0.5 * cut * sum(rule.weights * densities)
 
 define race_density(first : Ballistic, second : Ballistic, winner : Int, time : Real) : Real !{} =
-    let scored <- ballistic_score[2]([first, second], 0.0, R.Finish(winner, time))
-    case scored
-        D.Ok(score) =>
-            return exp(score)
-        D.Err(_) =>
-            let nothing <- M.nan()
-            return nothing
+    let status = for i : Fin 2. select(int(i) == winner, 0, 1)
+    let run <- race_weight[2]([first, second], time, status)
+    return exp(run[1])
 
-test "the generative race finishes by its deadline as often as the likelihood says" [numbers=float64, seed=17] =
-    expect race_frequency(0.5, -1) == 0.6614948632593977 within 0.04
+test "the generative race reaches its deadline as often as the likelihood says" [numbers=float64, seed=17] =
+    expect race_outcomes(0.5, -1) == 0.6614948632593977 within 0.03
 
-test "the generative race's first clock wins early as often as the likelihood says" [numbers=float64, seed=19] =
-    expect race_frequency(0.5, 0) == finish_mass(0, 0.5) within 0.04
+test "the generative race's first clock wins before the deadline as often as the likelihood says" [numbers=float64, seed=19] =
+    expect race_outcomes(0.5, 0) == finish_mass(0, 0.5) within 0.03
 
-test "the generative race's second clock wins early as often as the likelihood says" [numbers=float64, seed=23] =
-    expect race_frequency(0.5, 1) == finish_mass(1, 0.5) within 0.04
+test "the generative race's second clock wins before the deadline as often as the likelihood says" [numbers=float64, seed=23] =
+    expect race_outcomes(0.5, 1) == finish_mass(1, 0.5) within 0.03
 
-define outcome_valid(seen : R.Record) : Bool !{} =
+#! Two clocks that start at zero with nearly fixed rates 2 and 1 reach the
+#! threshold 1 at 0.5 and 1, so the first wins at 0.5 plus the delay 0.25,
+#! and a deadline at 0.6 comes first.
+define outcome_known(seen : R.Record, deadline : Real) : Bool !{} =
     case seen
         R.Finish(winner, time) =>
-            return winner >= 0 && winner < 2 && time > 0.25
+            return deadline > 0.75 && winner == 0 && abs(time - 0.75) < 1e-6
         R.Deadline(time) =>
-            return time == 10.0
+            return deadline < 0.75 && time == deadline
 
-test "one generative race reports a winner and a latency after the delay, or the deadline" [numbers=float64, seed=29] =
-    expect outcome_valid(ballistic_outcome([1.0, 1.2], [0.5, 0.3], [1.0, 0.6], [1.0, 0.8], 0.25, 10.0))
+test "a generative race with nearly fixed rates is won by the faster clock" [numbers=float64, seed=29] =
+    expect outcome_known(ballistic_outcome([1.0, 1.0], [0.0, 0.0], [2.0, 1.0], [1e-9, 1e-9], 0.25, 10.0), 10.0)
+
+test "a generative race with nearly fixed rates reports a deadline that comes first" [numbers=float64, seed=29] =
+    expect outcome_known(ballistic_outcome([1.0, 1.0], [0.0, 0.0], [2.0, 1.0], [1e-9, 1e-9], 0.25, 0.6), 0.6)
 ```
 
 ## References

@@ -35,10 +35,10 @@ define swift_fixture() : Bool !{} =
     let stopped <- J.jump_score[3]([2.0, 3.0, 0.0], 0.7, 2)
     let laws : D.List[Sampleable[Real]] = D.Cons(Exponential(rate=2.0), D.Cons(Exponential(rate=3.0), D.Nil))
     let race <- R.score(laws, R.Finish(1, 0.7))
-    case race
-        D.Ok(score) =>
-            return sum(abs(exp(log_targets) - [1.0 / 3.0, 2.0 / 3.0, 0.0])) < 1e-12 && abs(landing + 1.4189385332046727) < 1e-12 && abs(jump - log(3.0) + 3.5) < 1e-12 && exp(stopped) == 0.0 && abs(score - jump) < 1e-12
-        D.Err(_) =>
+    case (race, jump, stopped)
+        (D.Ok(score), D.Ok(jumped), D.Ok(halted)) =>
+            return sum(abs(exp(log_targets) - [1.0 / 3.0, 2.0 / 3.0, 0.0])) < 1e-12 && abs(landing + 1.4189385332046727) < 1e-12 && abs(jumped - log(3.0) + 3.5) < 1e-12 && exp(halted) == 0.0 && abs(score - jumped) < 1e-12
+        _ =>
             return false
 
 test "a conditional field gives normalized targets and the complete-path jump score" [numbers=float64] =
@@ -82,13 +82,18 @@ $$(\log 2 - 2.5) + (\log 4 - 1) - 2 = \log 8 - 5.5.$$
 The test compares `path_score` with this value to within $10^{-14}$, and it would fail if the final interval were left out.
 
 ```qvr
-define path_fixture() : Real !{} =
+define path_fixture() : Bool !{} =
     let first : J.PathStep[2] = {rates = [2.0, 3.0], jump = {elapsed = 0.5, event = 0}}
     let second : J.PathStep[2] = {rates = [0.0, 4.0], jump = {elapsed = 0.25, event = 1}}
-    J.path_score[2, 2]([first, second], [1.0, 0.0], 2.0)
+    let scored <- J.path_score[2, 2]([first, second], [1.0, 0.0], 2.0)
+    case scored
+        D.Ok(path) =>
+            return abs(path + 3.4205584583201643) < 1e-14
+        D.Err(_) =>
+            return false
 
 test "a complete jump path includes the terminal survival factor" [numbers=float64] =
-    expect path_fixture() == -3.4205584583201643 within 1e-14
+    expect path_fixture()
 ```
 
 ## References

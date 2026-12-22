@@ -84,8 +84,8 @@ export define landing_log_density[Word : Nat](
     spread_intercept : Real[Fin Word], spread_slope : Real[Fin Word],
 ) : Real !{} =
     let log_weights <- target_log_weights[Word](activation, power)
-    let run <- landing_weight[Word](log_weights, centers, launch, observed, shift_intercept, shift_slope, spread_intercept, spread_slope)
-    return run[1]
+    let parameters : LinearLanding[Fin Word] = for k : Fin Word. {shift_intercept = shift_intercept[k], shift_slope = shift_slope[k], spread_intercept = spread_intercept[k], spread_slope = spread_slope[k]}
+    SwiftLandings.landing_score[Word](parameters, log_weights, centers, launch, 0.0, observed)
 
 object Landing : FinSet 1
 
@@ -105,29 +105,46 @@ export module Swift : LandingLaw
         let distance = abs(center - launch)
         return Normal(loc=center + p.shift_intercept - p.shift_slope * distance, scale=p.spread_intercept + p.spread_slope * distance)
 
-define swift_law(
-    shift_intercept : Real, shift_slope : Real, spread_intercept : Real, spread_slope : Real, launch : Real, center : Real,
-) : Sampleable[Real] !{} =
-    let p : LinearLanding = {shift_intercept = shift_intercept, shift_slope = shift_slope, spread_intercept = spread_intercept, spread_slope = spread_slope}
-    Swift.law(p, launch, center, 0.0)
+#! The landing position under any landing law: the target is one of the
+#! candidate words, drawn by its log weight and summed out, and the landing
+#! position is scored by the law of the word aimed at, with that word's
+#! parameters. The block scores each word's log density, computed before
+#! it, since a summed block cannot hold a law value of a module parameter
+#! (code-fixes c13).
+export module Landings(L : LandingLaw)
+    export program landing[Word : Nat](
+        parameters : (L.Params)[Fin Word], log_weights : Real[Fin Word], centers : Real[Fin Word],
+        launch : Real, dwell : Real, observed : Real,
+    ) : Landing -> Landing
+        let densities <- landing_densities(parameters, centers, launch, dwell, observed)
+        marginalize target : Word <- Categorical(logits=log_weights)
+            score landed = densities[target]
+        return observed
 
-export program landing[Word : Nat](
-    log_weights : Real[Fin Word], centers : Real[Fin Word], launch : Real, observed : Real,
-    shift_intercept : Real[Fin Word], shift_slope : Real[Fin Word],
-    spread_intercept : Real[Fin Word], spread_slope : Real[Fin Word],
-) : Landing -> Landing
-    marginalize target : Word <- Categorical(logits=log_weights)
-        let law <- swift_law(shift_intercept[target], shift_slope[target], spread_intercept[target], spread_slope[target], launch, centers[target])
-        observe observed <- law
-    return observed
+    define landing_density(p : L.Params, launch : Real, center : Real, dwell : Real, observed : Real) : Real !{} =
+        let law <- L.law(p, launch, center, dwell)
+        return weight_value(log_prob(law, observed))
 
-define landing_weight[Word : Nat](
-    log_weights : Real[Fin Word], centers : Real[Fin Word], launch : Real, observed : Real,
-    shift_intercept : Real[Fin Word], shift_slope : Real[Fin Word],
-    spread_intercept : Real[Fin Word], spread_slope : Real[Fin Word],
-) : Real * Real !{} =
-    handle score with R.weigh[Real](0.0) in
-        landing[Word](log_weights, centers, launch, observed, shift_intercept, shift_slope, spread_intercept, spread_slope)
+    define landing_densities[Word : Nat](
+        parameters : (L.Params)[Fin Word], centers : Real[Fin Word], launch : Real, dwell : Real, observed : Real,
+    ) : Real[Fin Word] !{} =
+        traverse(for k : Fin Word. k, k -> landing_density(parameters[k], launch, centers[k], dwell, observed))
+
+    export define landing_score[Word : Nat](
+        parameters : (L.Params)[Fin Word], log_weights : Real[Fin Word], centers : Real[Fin Word],
+        launch : Real, dwell : Real, observed : Real,
+    ) : Real !{} =
+        let run <- weighed[Word](parameters, log_weights, centers, launch, dwell, observed)
+        return run[1]
+
+    define weighed[Word : Nat](
+        parameters : (L.Params)[Fin Word], log_weights : Real[Fin Word], centers : Real[Fin Word],
+        launch : Real, dwell : Real, observed : Real,
+    ) : Real * Real !{} =
+        handle score with R.weigh[Real](0.0) in
+            landing[Word](parameters, log_weights, centers, launch, dwell, observed)
+
+export module SwiftLandings = Landings(Swift)
 
 define one_target() : Bool !{} =
     let density <- landing_log_density[1]([1.0], 1.0, [4.0], 0.0, 5.5, [0.5], [0.25], [1.0], [0.25])

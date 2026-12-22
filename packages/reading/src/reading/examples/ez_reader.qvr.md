@@ -97,6 +97,9 @@ export module Landing : T.LandingLaw
         let map <- landing_map(p, launch, center, dwell)
         return Transformed(base=Normal(loc=0.0, scale=1.0), transforms=Affine(loc=map.loc, scale=map.scale))
 
+#! The landing likelihood over candidate targets under E-Z Reader's law.
+export module Saccades = T.Landings(Landing)
+
 export define nearest[Count : Nat, Letter : Nat](words : (Word[Letter])[Fin Count], gaze : Real) : Int !{} =
     let centers = map(words, word -> word.center)
     return argmin(abs(centers - gaze))
@@ -134,20 +137,43 @@ define landing_fixture() : Bool !{} =
 test "short saccades overshoot in their direction of movement with a growing random error" [numbers=float64] =
     expect landing_fixture()
 
+#! After a fixation of e^4.3 ms, a saccade aimed at the word centered at 4
+#! has the systematic error (7 - l) and the spread 0.5 + 0.15 l for a length
+#! l: from 0 it lands about 7 with spread 1.1, from 2 about 9 with spread
+#! 0.8, and from 8 about 1 with spread 1.1. At those values, computed by
+#! hand, `landing` maps a draw z to the center plus the spread times z, and
+#! the law's log density there is the standard normal's at z less the log of
+#! the spread.
 define landing_law(noise : Int, launch : Int) : Bool !{} =
     let p <- default_params()
     let z = 0.5 * real(noise)
-    let start = 2.0 * real(launch)
+    let start = select(launch == 2, 8.0, 2.0 * real(launch))
+    let center = select(launch == 0, 7.0, select(launch == 1, 9.0, 1.0))
+    let spread = select(launch == 1, 0.8, 1.1)
     let dwell = exp(4.3)
     let landed <- landing(p, start, 4.0, dwell, z)
     let law <- Landing.law(p, start, 4.0, dwell)
-    let size = abs(4.0 - start)
-    let spread = p.error_intercept + p.error_slope * size
     let expected = -0.9189385332046727 - 0.5 * z * z - log(spread)
-    return abs(weight_value(log_prob(law, landed)) - expected) < 1e-12
+    let density = weight_value(log_prob(law, center + spread * z))
+    return abs(landed - (center + spread * z)) < 1e-12 && abs(density - expected) < 1e-12
 
-property "the landing law's density at a mapped draw is the standard normal density over the spread" [numbers=float64] forall (noise : Int in [-3, 0, 2], launch : Int in [0, 1, 4]) =
+property "a mapped draw and the landing law's density agree with the hand-computed center and spread" [numbers=float64] forall (noise : Int in [-3, 0, 2], launch : Int in [0, 1, 2]) =
     expect landing_law(noise, launch)
+
+#! Aimed from 0 at a word centered at 4, or with weight 3/4 at one centered
+#! at 11, whose systematic error is -4 and whose spread is 2.15, a saccade
+#! that lands at 8.1 has the log density -1.5142487130089977 for the first
+#! word alone and -1.7311162986648847 for the mixture, both computed by hand
+#! from the normal density.
+define landing_mixture() : Bool !{} =
+    let p <- default_params()
+    let dwell = exp(4.3)
+    let alone <- Saccades.landing_score[1]([p], [0.0], [4.0], 0.0, dwell, 8.1)
+    let mixed <- Saccades.landing_score[2]([p, p], [log(0.25), log(0.75)], [4.0, 11.0], 0.0, dwell, 8.1)
+    return abs(alone + 1.5142487130089977) < 1e-12 && abs(mixed + 1.7311162986648847) < 1e-12
+
+test "E-Z Reader's landing law gives a landing likelihood over candidate targets" [numbers=float64] =
+    expect landing_mixture()
 
 define padded_fixture() : Bool !{} =
     let p <- default_params()

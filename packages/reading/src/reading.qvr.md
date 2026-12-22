@@ -23,16 +23,19 @@ export family Direction : Type
     constructor RightToLeft : Direction
 
 export record Region {ident : Int, start : Int, stop : Int, word : D.Option[Int]}
-export record Text {direction : Direction, regions : D.List[Region]}
+export family Text[Count : Nat] : Type = {direction : Direction, regions : Region[Fin Count]}
 
-export define region_of(text : Text, position : Int) : D.Option[Region] !{} =
-    D.find[Region](contains, text.regions)
-where
-    define contains(region : Region) : Bool !{} =
-        return region.start <= position && position < region.stop
+#! The first region in reading order whose interval holds the position.
+export define region_of[Count : Nat](text : Text[Count], position : Int) : D.Option[Region] !{} =
+    let inside = map(text.regions, region -> region.start <= position && position < region.stop)
+    if sum(real(inside)) == 0.0 then
+        return D.None
+    else
+        let first = min(select(inside, for k : Fin Count. k, length(text.regions)))
+        return D.Some(text.regions[first])
 
-export define word_of(text : Text, position : Int) : D.Option[Int] !{} =
-    let member <- region_of(text, position)
+export define word_of[Count : Nat](text : Text[Count], position : Int) : D.Option[Int] !{} =
+    let member <- region_of[Count](text, position)
     case member
         D.None =>
             return D.None
@@ -62,10 +65,12 @@ The first test builds a right-to-left text whose first region covers positions 6
 
 ```qvr
 define region_fixture() : Bool !{} =
-    let text : Text = {direction = RightToLeft, regions = D.Cons({ident = 0, start = 6, stop = 9, word = D.None}, D.Cons({ident = 1, start = 1, stop = 5, word = D.Some(7)}, D.Nil))}
-    let first <- region_of(text, 8)
-    let gap <- region_of(text, 5)
-    let anonymous <- word_of(text, 6)
+    let before : Region = {ident = 0, start = 6, stop = 9, word = D.None}
+    let after : Region = {ident = 1, start = 1, stop = 5, word = D.Some(7)}
+    let text : Text[2] = {direction = RightToLeft, regions = [before, after]}
+    let first <- region_of[2](text, 8)
+    let gap <- region_of[2](text, 5)
+    let anonymous <- word_of[2](text, 6)
     case (first, gap, anonymous)
         (D.Some(region), D.None, D.None) =>
             return region.ident == 0
@@ -83,14 +88,16 @@ define overlap_fixture() : Bool !{} =
     let first : Region = {ident = 0, start = 6, stop = 9, word = D.None}
     let second : Region = {ident = 1, start = 1, stop = 5, word = D.Some(7)}
     let third : Region = {ident = 2, start = 7, stop = 8, word = D.Some(8)}
-    let text : Text = {direction = RightToLeft, regions = D.Cons(first, D.Cons(second, D.Cons(third, D.Nil)))}
-    let inner <- region_of(text, 7)
-    let start <- region_of(text, 6)
-    let stop <- region_of(text, 9)
-    let nothing <- region_of({direction = LeftToRight, regions = D.Nil}, 0)
-    case (inner, start, stop, nothing)
-        (D.Some(a), D.Some(b), D.None, D.None) =>
-            return a.ident == 0 && b.ident == 0
+    let text : Text[3] = {direction = RightToLeft, regions = [first, second, third]}
+    let empty : Text[0] = {direction = LeftToRight, regions = for i : Fin 0. first}
+    let inner <- region_of[3](text, 7)
+    let start <- region_of[3](text, 6)
+    let stop <- region_of[3](text, 9)
+    let nothing <- region_of[0](empty, 0)
+    let worded <- word_of[3](text, 3)
+    case (inner, start, stop, nothing, worded)
+        (D.Some(a), D.Some(b), D.None, D.None, D.Some(w)) =>
+            return a.ident == 0 && b.ident == 0 && w == 7
         _ =>
             return false
 
