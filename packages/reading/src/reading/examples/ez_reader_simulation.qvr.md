@@ -41,14 +41,15 @@ define valid_params(p : Z.Params) : Bool !{} =
     let finite <- M.finite(p.alpha1 + p.alpha2 + p.alpha3 + p.acuity + p.delta + p.visual_delay + p.attention_mean + p.labile_mean + p.committed_mean + p.flight_time + p.regression_delay + p.preferred_length + p.bias_intercept + p.bias_divisor + p.error_intercept + p.error_slope + p.refixation_slope)
     return finite && p.alpha1 > 0.0 && p.alpha2 >= 0.0 && p.alpha3 >= 0.0 && p.acuity >= 1.0 && p.delta > 0.0 && p.visual_delay >= 0.0 && p.attention_mean > 0.0 && p.labile_mean > 0.0 && p.committed_mean > 0.0 && p.flight_time > 0.0 && p.regression_delay >= 0.0 && p.preferred_length >= 0.0 && p.bias_divisor > 0.0 && p.error_intercept >= 0.0 && p.error_slope >= 0.0 && p.refixation_slope >= 0.0
 
-family ScanpathBuffer[Event : Nat] : Type = {words : Int[Fin Event], measures : Real[Fin Event, Fin 3], count : Int}
-
 export define collect[Event : Nat](start : E.State, states : E.State[Fin Event]) : Scanpath[Event] !{} =
-    let words = for i : Fin Event. 0
-    let measures = for i : Fin Event, j : Fin 3. 0.0
-    let empty : ScanpathBuffer[Event] = {words = words, measures = measures, count = 0}
-    let kept <- fold(states, empty, record_fixation)
-    let packed : E.Fixation[Fin Event] = for i : Fin Event. {word = kept.words[i], location = kept.measures[i, 0], onset = kept.measures[i, 1], duration = kept.measures[i, 2]}
+    let emitted = map(states, state -> state.emitted)
+    let rows = map(states, state -> [state.last.location, state.last.onset, state.last.duration])
+    let fixated = map(states, state -> state.last.word)
+    let kept = compact(emitted, rows, capacity=Event)
+    let kept_words = compact(emitted, fixated, capacity=Event)
+    let measures = kept.values
+    let words = kept_words.values
+    let packed : E.Fixation[Fin Event] = for i : Fin Event. {word = words[i], location = measures[i, 0], onset = measures[i, 1], duration = measures[i, 2]}
     if length(states) == 0 then
         return {fixations = packed, recorded = kept.count, end_time = start.time, status = EventLimit}
     else
@@ -57,17 +58,6 @@ export define collect[Event : Nat](start : E.State, states : E.State[Fin Event])
             return {fixations = packed, recorded = kept.count, end_time = last.time, status = Completed}
         else
             return {fixations = packed, recorded = kept.count, end_time = last.time, status = EventLimit}
-where
-    define record_fixation(kept : ScanpathBuffer[Event], state : E.State) : ScanpathBuffer[Event] !{} =
-        if state.emitted then
-            let position = kept.count
-            let words = scatter_add(kept.words, [position], [state.last.word], axis=0)
-            let positions = [[position, position, position]]
-            let row = [[state.last.location, state.last.onset, state.last.duration]]
-            let measures = scatter_add(kept.measures, positions, row, axis=0)
-            return {words = words, measures = measures, count = position + 1}
-        else
-            return kept
 
 #! One step of the run: the next event under one packet of noise, or no
 #! change once the last word has been integrated.

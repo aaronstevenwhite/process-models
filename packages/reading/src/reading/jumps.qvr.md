@@ -28,6 +28,7 @@ The final term is needed whenever observation ends at a fixed time, since the ab
 [`chronometry.races`](https://github.com/quivers-dev/timeseries/blob/main/packages/chronometry/src/chronometry/races.qvr.md) scores a race among processes with other distributions of finishing times.
 
 ```qvr
+import std.weights as weights
 import reading as R
 import std.data as D
 import std.math as M
@@ -65,7 +66,7 @@ export define jump_score[Event : Nat](
         D.None =>
             if rates[event] > 0.0 then
                 let run <- steps_weight[Event, 1]([rates], [elapsed], [event])
-                return D.Ok(run[1])
+                return D.Ok(weight_value(run[1]))
             else
                 let infinity <- M.inf()
                 return D.Ok(-infinity)
@@ -102,7 +103,7 @@ export define wait_score[Event : Nat](rates : Real[Fin Event], elapsed : Real) :
     else
         if timed && elapsed >= 0.0 then
             let run <- path_weight[Event, 0](for i : Fin 0, k : Fin Event. 0.0, for i : Fin 0. 0.0, for i : Fin 0. 0, rates, elapsed)
-            return D.Ok(run[1])
+            return D.Ok(weight_value(run[1]))
         else
             return D.Err(InvalidJump)
 
@@ -148,7 +149,7 @@ export define path_score[Event : Nat, Step : Nat](
                     let waits = map(steps, step -> step.jump.elapsed)
                     let events = map(steps, step -> step.jump.event)
                     let run <- path_weight[Event, Step](rates, waits, events, terminal_rates, terminal_elapsed)
-                    return D.Ok(run[1])
+                    return D.Ok(weight_value(run[1]))
 ```
 
 ```qvr
@@ -183,15 +184,15 @@ export program jump_path[Event : Nat, Step : Nat](
 
 define steps_weight[Event : Nat, Step : Nat](
     rates : Real[Fin Step, Fin Event], waits : Real[Fin Step], events : Int[Fin Step],
-) : Real[Fin Step] * Real !{} =
-    handle score with R.weigh[Real[Fin Step]](0.0) in
+) : Real[Fin Step] * LogWeight !{} =
+    handle score with weights.weigh in
         jump_steps[Event, Step](rates, waits, events)
 
 define path_weight[Event : Nat, Step : Nat](
     rates : Real[Fin Step, Fin Event], waits : Real[Fin Step], events : Int[Fin Step],
     terminal_rates : Real[Fin Event], final_wait : Real,
-) : Real * Real !{} =
-    handle score with R.weigh[Real](0.0) in
+) : Real * LogWeight !{} =
+    handle score with weights.weigh in
         jump_path[Event, Step](rates, waits, events, terminal_rates, final_wait)
 ```
 

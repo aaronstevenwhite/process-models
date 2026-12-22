@@ -24,6 +24,7 @@ Two boundary cases have defined results. For an empty recording, the sum is zero
 The block below defines the private step and the exported function. The `fold` carries the prediction $q_t$ and the sum of the log likelihoods of the earlier observations.
 
 ```qvr
+import std.weights as weights
 define forward_step[State : Nat](
     transition : Real[Fin State, Fin State],
     state : {prediction : Real[Fin State], total : Real},
@@ -87,56 +88,96 @@ property "scaling preserves the sum over the four paths" [numbers=float64] foral
 ```
 
 ```qvr
-object SwitchState : FinSet 2
 object Symbol : FinSet 2
 object Recording : Real 1
 
-handler weigh[A : Type] for Score : A -> A * Real with (total : Real) [coverage=total, forwards=none, implementation=authored]
-    return x =>
-        return (x, total)
-    add(w : LogWeight) resumes 1 =>
-        resume() with (total + weight_value(w))
-
-program switch_step(symbol, z_prev) : Symbol * SwitchState -> SwitchState
-    marginalize z : SwitchState <- Categorical(probs=transition[z_prev])
+#! The hidden Markov model of `S` states over a recording of symbols: the
+#! state moves by `transition` and emits each symbol by its row of
+#! `emission`, and the chain sums the states out. `start` is the
+#! distribution of the state before the first symbol.
+program switch_step[S : Nat](symbol, z_prev) : Symbol * S -> S
+    marginalize z : S <- Categorical(probs=transition[z_prev])
         observe symbol <- Categorical(probs=emission[z])
     return z
 
 define switching_chain = scan(switch_step, init=start)
 
-export program switching(start : Real[Fin 2], transition : Real[Fin 2, Fin 2], emission : Real[Fin 2, Fin 2]) : Symbol -> Recording
+export program switching[S : Nat](start : Real[Fin S], transition : Real[Fin S, Fin S], emission : Real[Fin S, Fin 2]) : Symbol -> Recording
     let path <- apply switching_chain [transition, emission, start]
     let total = sum(start)
     return total
 
-define switching_weight[Time : Nat](symbols : Int[Fin Time], start : Real[Fin 2], transition : Real[Fin 2, Fin 2], emission : Real[Fin 2, Fin 2]) : Real * Real !{} =
-    handle score with weigh[Real](0.0) in
-        switching(symbols, start, transition, emission)
+object SwitchState : FinSet 2
+object Likelihoods : Real 2
 
-export define two_state_evidence[Time : Nat](
-    symbols : Int[Fin Time], start : Real[Fin 2], transition : Real[Fin 2, Fin 2], emission : Real[Fin 2, Fin 2],
+#! The same chain over a recording of per-state likelihoods, which adds the
+#! factor e_t(z) of the forward recursion as a score.
+program likelihood_step(row, z_prev) : Likelihoods * SwitchState -> SwitchState
+    marginalize z : SwitchState <- Categorical(probs=transition[z_prev])
+        score evidence_of_row = log(row[z])
+    return z
+
+define likelihood_chain = scan(likelihood_step, init=start)
+
+program likelihood_switching(start : Real[Fin 2], transition : Real[Fin 2, Fin 2]) : Likelihoods -> Recording
+    let path <- apply likelihood_chain [transition, start]
+    let total = sum(start)
+    return total
+
+define switching_weight[Time : Nat](likelihoods : Real[Fin Time, Fin 2], start : Real[Fin 2], transition : Real[Fin 2, Fin 2]) : Real * LogWeight !{} =
+    handle score with weights.weigh in
+        likelihood_switching(likelihoods, start, transition)
+
+#! The chain's evidence for the interface of `forward_log_likelihood`, at two
+#! states. `start` is the distribution of the state before the first row.
+export define chain_log_likelihood[Time : Nat](
+    start : Real[Fin 2], transition : Real[Fin 2, Fin 2], likelihoods : Real[Fin Time, Fin 2],
 ) : Real !{} =
-    let run <- switching_weight[Time](symbols, start, transition, emission)
-    return run[1]
+    let run <- switching_weight[Time](likelihoods, start, transition)
+    return weight_value(run[1])
 
 define chain_agrees(p : Real, a : Real, b : Real) : Bool !{} =
     let start = [p, 1.0 - p]
     let transition = [[a, 1.0 - a], [b, 1.0 - b]]
-    let emission = [[0.8, 0.2], [0.2, 0.8]]
+    let likelihoods = [[0.8, 0.2], [0.2, 0.8]]
     let first = matmul(start, transition)
-    let chain <- two_state_evidence[2]([0, 1], start, transition, emission)
-    let forward <- forward_log_likelihood[2, 2](first, transition, [[0.8, 0.2], [0.2, 0.8]])
+    let chain <- chain_log_likelihood[2](start, transition, likelihoods)
+    let forward <- forward_log_likelihood[2, 2](first, transition, likelihoods)
     return abs(exp(chain) - exp(forward)) < 1e-12
 
 property "the marginalized chain's evidence is the forward recursion's" [numbers=float64] forall (p : Real in [0, 0.5, 1], a : Real in [0, 0.5, 1], b : Real in [0, 0.5, 1]) =
     expect chain_agrees(p, a, b)
 
 define chain_fixture() : Real !{} =
-    let evidence <- two_state_evidence[2]([0, 1], [0.5, 0.5], [[0.9, 0.1], [0.1, 0.9]], [[0.8, 0.2], [0.2, 0.8]])
+    let evidence <- chain_log_likelihood[2]([0.5, 0.5], [[0.9, 0.1], [0.1, 0.9]], [[0.8, 0.2], [0.2, 0.8]])
     return exp(evidence)
 
 test "the chain gives the evidence of the two-path example" [numbers=float64] =
     expect chain_fixture() == 0.178 within 1e-12
+
+#! Three states over three symbols with a transition that reaches every
+#! state: enumerating the 27 paths gives the evidence 0.11407872499999998,
+#! and the forward recursion over the emission columns of the symbols, from
+#! the distribution after the first transition, gives the same.
+define symbols_weight(symbols : Int[Fin 3]) : Real * LogWeight !{} =
+    let start = [0.2, 0.3, 0.5]
+    let transition = [[0.6, 0.3, 0.1], [0.2, 0.5, 0.3], [0.25, 0.25, 0.5]]
+    let emission = [[0.8, 0.2], [0.3, 0.7], [0.5, 0.5]]
+    handle score with weights.weigh in
+        switching[3, 3](symbols, start, transition, emission)
+
+define three_states() : Bool !{} =
+    let run <- symbols_weight([0, 1, 1])
+    let start = [0.2, 0.3, 0.5]
+    let transition = [[0.6, 0.3, 0.1], [0.2, 0.5, 0.3], [0.25, 0.25, 0.5]]
+    let emission = [[0.8, 0.2], [0.3, 0.7], [0.5, 0.5]]
+    let likelihoods = for t : Fin 3, j : Fin 3. emission[j, select(int(t) == 0, 0, 1)]
+    let forward <- forward_log_likelihood[3, 3](matmul(start, transition), transition, likelihoods)
+    let chain = weight_value(run[1])
+    return abs(exp(chain) - 0.11407872499999998) < 1e-12 && abs(chain - forward) < 1e-12
+
+test "the size-parametric chain at three states matches the enumeration and the forward recursion" [numbers=float64] =
+    expect three_states()
 ```
 
 ## References

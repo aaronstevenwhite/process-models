@@ -42,13 +42,6 @@ export define word_of[Count : Nat](text : Text[Count], position : Int) : D.Optio
         D.Some(region) =>
             return region.word
 
-#! Reads the log weight a program accumulates: each `score` is added to the
-#! total, and the program's value is returned with it.
-export handler weigh[A : Type] for Score : A -> A * Real with (total : Real) [coverage=total, forwards=none, implementation=authored]
-    return x =>
-        return (x, total)
-    add(w : LogWeight) resumes 1 =>
-        resume() with (total + weight_value(w))
 ```
 
 The remaining modules cover what is measured and what is modeled.

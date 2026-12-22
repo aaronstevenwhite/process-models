@@ -22,6 +22,7 @@ The increments of $B$ have unit variance, which fixes the scale of $a$ and $v$. 
 `wiener_score` checks its parameters before its observation. It returns `D.Err(O.InvalidParameters)` unless $a$ is positive and finite, $t_0$ is finite and nonnegative, $v$ is finite and $0 < w < 1$. It then returns `D.Err(O.InvalidObservation)` unless `time` is positive and finite. A positive, finite latency at or before the delay is an impossible observation, and its score is $-\infty$, as it is under `ballistic_score` below.
 
 ```qvr
+import std.weights as weights
 import chronometry as C
 import chronometry.events as E
 import chronometry.races as R
@@ -221,12 +222,6 @@ The score reports the first of the following problems that applies.
 A response no later than the delay is not an error. It has density zero, and its score is $-\infty$. A deadline no later than the delay has a score of zero, since no accumulator can have finished by then.
 
 ```qvr
-handler weigh[A : Type] for Score : A -> A * Real with (total : Real) [coverage=total, forwards=none, implementation=authored]
-    return x =>
-        return (x, total)
-    add(w : LogWeight) resumes 1 =>
-        resume() with (total + weight_value(w))
-
 export program ballistic_race[Clock : Nat](
     thresholds : Real[Fin Clock], start_ranges : Real[Fin Clock], drifts : Real[Fin Clock], spreads : Real[Fin Clock],
     elapsed : Real[Fin Clock], status : Int[Fin Clock],
@@ -234,13 +229,13 @@ export program ballistic_race[Clock : Nat](
     observe elapsed : Clock <- BallisticFinish(threshold=thresholds, start_range=start_ranges, drift=drifts, drift_sd=spreads) [cens=status]
     return elapsed
 
-define race_weight[Clock : Nat](clocks : Ballistic[Fin Clock], elapsed : Real, status : Int[Fin Clock]) : Real[Fin Clock] * Real !{} =
+define race_weight[Clock : Nat](clocks : Ballistic[Fin Clock], elapsed : Real, status : Int[Fin Clock]) : Real[Fin Clock] * LogWeight !{} =
     let thresholds = map(clocks, clock -> clock.threshold)
     let start_ranges = map(clocks, clock -> clock.start_range)
     let drifts = map(clocks, clock -> clock.drift)
     let spreads = map(clocks, clock -> clock.drift_sd)
     let times = map(clocks, clock -> elapsed)
-    handle score with weigh[Real[Fin Clock]](0.0) in
+    handle score with weights.weigh in
         ballistic_race[Clock](thresholds, start_ranges, drifts, spreads, times, status)
 
 #! The mechanism that `BallisticFinish` describes: each clock starts at a
@@ -290,10 +285,10 @@ define race_score[Clock : Nat](clocks : Ballistic[Fin Clock], delay : Real, seen
                 else
                     let status = for i : Fin Clock. select(int(i) == winner, 0, 1)
                     let run <- race_weight[Clock](clocks, time - delay, status)
-                    return D.Ok(run[1])
+                    return D.Ok(weight_value(run[1]))
             R.Deadline(time) =>
                 let run <- race_weight[Clock](clocks, time - delay, for i : Fin Clock. 1)
-                return D.Ok(run[1])
+                return D.Ok(weight_value(run[1]))
 
 export define ballistic_score[Clock : Nat](clocks : Ballistic[Fin Clock], delay : Real, seen : R.Record) : D.Result[O.Problem, Real] !{} =
     let valid_delay <- M.finite(delay)
@@ -852,7 +847,7 @@ define finish_mass(winner : Int, cut : Real) : Real !{} =
 define race_density(first : Ballistic, second : Ballistic, winner : Int, time : Real) : Real !{} =
     let status = for i : Fin 2. select(int(i) == winner, 0, 1)
     let run <- race_weight[2]([first, second], time, status)
-    return exp(run[1])
+    return exp(weight_value(run[1]))
 
 test "the generative race reaches its deadline as often as the likelihood says" [numbers=float64, seed=17] =
     expect race_outcomes(0.5, -1) == 0.6614948632593977 within 0.03

@@ -18,12 +18,12 @@ The duration is a `C.Duration`. If it is missing, only the location contributes,
 One of the candidates can represent the end of the trial, so that the number of fixations is also part of the model. The log likelihood of a scanpath is then the sum over its fixations, with scores that may depend on the fixations before.
 
 ```qvr
+import std.weights as weights
 import chronometry as C
 import chronometry.choice as Choice
 import chronometry.events as E
 import chronometry.laws as Latency
 import observation as O
-import reading as R
 import std.data as D
 
 object Fixation : FinSet 1
@@ -65,10 +65,10 @@ export define fixation_score[Location : Nat](
             case event
                 D.Some(observed) =>
                     let run <- weighed[Location](law, logits, selected, observed)
-                    return D.Ok(run[1])
+                    return D.Ok(weight_value(run[1]))
                 D.None =>
                     let run <- placed[Location](logits, selected)
-                    return D.Ok(run[1])
+                    return D.Ok(weight_value(run[1]))
 
 export define lognormal_fixation[Location : Nat](
     logits : Real[Fin Location], selected : Int,
@@ -94,12 +94,12 @@ export define recorded(duration : C.Duration) : D.Option[Recorded] !{} =
 
 define weighed[Location : Nat](
     law : Sampleable[Real], logits : Real[Fin Location], selected : Int, event : Recorded,
-) : Real * Real !{} =
-    handle score with R.weigh[Real](0.0) in
+) : Real * LogWeight !{} =
+    handle score with weights.weigh in
         fixation[Location](law, logits, selected, event.time, event.status, event.upper)
 
-define placed[Location : Nat](logits : Real[Fin Location], selected : Int) : Int * Real !{} =
-    handle score with R.weigh[Int](0.0) in
+define placed[Location : Nat](logits : Real[Fin Location], selected : Int) : Int * LogWeight !{} =
+    handle score with weights.weigh in
         placement[Location](logits, selected)
 ```
 

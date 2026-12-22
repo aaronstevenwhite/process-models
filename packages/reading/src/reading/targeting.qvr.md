@@ -18,6 +18,7 @@ which lies between $x$ and $\mu$ and is closer to $\mu$ the less precise the est
 The test in the fence below gives both sources the same variance and checks that the expected distance is the midpoint of 2 and 4. Since the variances are equal, that test would also pass if the two weights were exchanged. The second test thus gives the sensory estimate a variance of 1 and the prior a variance of 3, for which the expected distance is $2.5$, and the third checks that a sensory estimate with zero variance is returned unchanged. The fourth checks `launch_bias` at one point, where a launch distance two characters beyond the preferred one, with intercept $0.5$ and slope $-0.2$, gives a bias of $0.1$.
 
 ```qvr
+import std.weights as weights
 import reading as R
 import std.math as M
 
@@ -135,13 +136,13 @@ export module Landings(L : LandingLaw)
         launch : Real, dwell : Real, observed : Real,
     ) : Real !{} =
         let run <- weighed[Word](parameters, log_weights, centers, launch, dwell, observed)
-        return run[1]
+        return weight_value(run[1])
 
     define weighed[Word : Nat](
         parameters : (L.Params)[Fin Word], log_weights : Real[Fin Word], centers : Real[Fin Word],
         launch : Real, dwell : Real, observed : Real,
-    ) : Real * Real !{} =
-        handle score with R.weigh[Real](0.0) in
+    ) : Real * LogWeight !{} =
+        handle score with weights.weigh in
             landing[Word](parameters, log_weights, centers, launch, dwell, observed)
 
 export module SwiftLandings = Landings(Swift)

@@ -18,10 +18,10 @@ after the start of the trial, so that the first region appears at time zero. `re
 If a trial has a deadline and the person has not responded by then, the reading time is known only to be at least the deadline. `timeout` represents this as the lower bound `C.AtLeast`, which [`chronometry`](https://github.com/quivers-dev/timeseries/blob/main/packages/chronometry/src/chronometry.qvr.md) scores with the probability of a longer time. Neither function has an effect or a failure case, and `reveal_clock` accepts a trial with no regions.
 
 ```qvr
+import std.weights as weights
 import chronometry as C
 import chronometry.events as E
 import chronometry.laws as Latency
-import reading as R
 import std.data as D
 
 export define reveal_clock[Region : Nat](intervals : Real[Fin Region]) : Real[Fin Region] !{} =
@@ -48,12 +48,12 @@ export define trial_score[Region : Nat](
 ) : Real !{} =
     let law <- L.law(parameters)
     let run <- weighed[Region](law, times, status)
-    return run[1]
+    return weight_value(run[1])
 
 define weighed[Region : Nat](
     law : Sampleable[Real], times : Real[Fin Region], status : Int[Fin Region],
-) : Real[Fin Region] * Real !{} =
-    handle score with R.weigh[Real[Fin Region]](0.0) in
+) : Real[Fin Region] * LogWeight !{} =
+    handle score with weights.weigh in
         trial[Region](law, times, status)
 ```
 
