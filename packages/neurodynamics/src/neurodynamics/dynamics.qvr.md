@@ -73,6 +73,24 @@ export module BilinearInNonlinear : Nesting
     export define restrict[State : Nat, Input : Nat](p : Bilinear.Coupling[State, Input]) : Nonlinear.Coupling[State, Input] !{} =
         let state_changes = for k : Fin State, i : Fin State, j : Fin State. 0.0
         return {dynamics = p.dynamics, drive = p.drive, input_changes = p.input_changes, state_changes = state_changes}
+
+#! The path of any state equation under a constant input, integrated from
+#! `initial` at the first of `times` and returned at each of them.
+export define trajectory[State : Nat, Input : Nat, Time : Nat](
+    module E : StateEquation, p : E.Coupling[State, Input], initial : Real[Fin State], times : Real[Fin Time], input : Real[Fin Input],
+) : Real[Fin Time, Fin State] !{} =
+    return odeint(field, initial, times, method="tsit5", rtol=1e-10, atol=1e-12)
+where
+    define field(time : Real, state : Real[Fin State]) : Real[Fin State] !{} =
+        E.rate[State, Input](p, state, input)
+
+#! Under any nesting, the rate of the extended equation at the coupling that
+#! restricts it to the base one.
+export define restricted_rate[State : Nat, Input : Nat](
+    module N : Nesting, p : N.Base.Coupling[State, Input], state : Real[Fin State], input : Real[Fin Input],
+) : Real[Fin State] !{} =
+    let q <- N.restrict[State, Input](p)
+    N.Extended.rate[State, Input](q, state, input)
 ```
 
 ```qvr
@@ -136,6 +154,15 @@ define nested_models() : Bool !{} =
 
 test "zero modulation recovers the linear network" [numbers=float64] =
     expect nested_models()
+
+#! From 1 with A = -1, C = 0 and u = 0, the linear state is e^-1 at time 1.
+define decay() : Real !{} =
+    let p : Linear.Coupling[1, 1] = {dynamics = [[-1.0]], drive = [[0.0]]}
+    let path <- trajectory[1, 1, 2](Linear, p, [1.0], [0.0, 1.0], [0.0])
+    return path[1, 0]
+
+test "the trajectory of the linear state equation decays exponentially" [numbers=float64] =
+    expect decay() == 0.36787944117144233 within 1e-8
 ```
 
 Factoring the state out of the nonlinear equation gives $\dot z = \big(A + \sum_j u_j B_j + \sum_k z_k D_k\big) z + Cu$. The nonlinear rate must thus equal the product of the modulated matrix with the state, plus the direct drive. Since `nonlinear` computes its modulation by two matrix products and `modulated_matrix` computes it by an explicit sum over the first index, agreement between them constrains the index order of both.
@@ -164,8 +191,7 @@ define linear_restricts(z0 : Int, z1 : Int, u : Int, a : Int, b : Int, c : Int, 
     let state = [real(z0), real(z1)]
     let input = [real(u)]
     let p : Linear.Coupling[2, 1] = {dynamics = [[real(a), real(b)], [real(c), real(d)]], drive = [[real(a - d)], [real(b + c)]]}
-    let q <- LinearInBilinear.restrict[2, 1](p)
-    let extended <- Bilinear.rate[2, 1](q, state, input)
+    let extended <- restricted_rate[2, 1](LinearInBilinear, p, state, input)
     let first = a * z0 + b * z1 + (a - d) * u
     let second = c * z0 + d * z1 + (b + c) * u
     return extended[0] == real(first) && extended[1] == real(second)
@@ -177,8 +203,7 @@ define bilinear_restricts(z0 : Int, z1 : Int, u : Int, a : Int, b : Int, c : Int
     let state = [real(z0), real(z1)]
     let input = [real(u)]
     let p : Bilinear.Coupling[2, 1] = {dynamics = [[real(a), real(b)], [real(c), real(d)]], drive = [[real(a - d)], [real(b + c)]], input_changes = [[[real(b), 0.0], [real(u), real(a)]]]}
-    let q <- BilinearInNonlinear.restrict[2, 1](p)
-    let extended <- Nonlinear.rate[2, 1](q, state, input)
+    let extended <- restricted_rate[2, 1](BilinearInNonlinear, p, state, input)
     let first = a * z0 + b * z1 + (a - d) * u + u * b * z0
     let second = c * z0 + d * z1 + (b + c) * u + u * (u * z0 + a * z1)
     return extended[0] == real(first) && extended[1] == real(second)

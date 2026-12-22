@@ -18,6 +18,7 @@ import pytest
 REFERENCE = 0.6477264385258688
 NINE_POINT = 0.6480238755333352
 TOLERANCE = 5e-4
+SWIFT_HISTORY = -35.232004219602864
 
 
 def logistic(x: float) -> float:
@@ -143,3 +144,151 @@ def test_two_word_landing() -> None:
         z = (observed - mean) / spread
         total += weights[i] * exp(-0.5 * z * z) / (spread * sqrt(2.0 * pi))
     assert log(total) == pytest.approx(-1.911415018302467, abs=1e-14)
+
+
+def refixation_chance(site: float) -> float:
+    """Return E-Z Reader's refixation probability at a landing site.
+
+    Parameters
+    ----------
+    site : float
+        The landing site on the line of two words centered at 0 and 7.
+
+    Returns
+    -------
+    float
+        0.05 times the distance from the center of the nearest word, at most
+        one; a site midway between the words is nearer the first.
+    """
+    center = 7.0 if site > 3.5 else 0.0
+    return min(1.0, 0.05 * abs(site - center))
+
+
+def two_fixation_probability(step: float = 1e-4, bound: float = 40.0) -> float:
+    """Return the probability that the first landing site is not refixated.
+
+    Parameters
+    ----------
+    step : float
+        The trapezoidal step in standard units of the landing error.
+    bound : float
+        The half-width of the grid in standard units.
+
+    Returns
+    -------
+    float
+        One less the mean refixation chance at 7 + 1.55 z for standard normal z.
+    """
+    count = int(round(2.0 * bound / step))
+    terms = []
+    for i in range(count + 1):
+        z = -bound + i * step
+        weight = 0.5 if i in (0, count) else 1.0
+        terms.append(weight * refixation_chance(7.0 + 1.55 * z) * exp(-0.5 * z * z))
+    return 1.0 - step * fsum(terms) / sqrt(2.0 * pi)
+
+
+def test_simulation_moments() -> None:
+    """The pinned moments of repeated E-Z Reader runs and their four-standard-error tolerances."""
+    variance_unit = 0.22 * 0.22
+    stages = (98.0, 125.0, 25.0)
+    variance = variance_unit * fsum(a * a for a in stages)
+    assert variance == pytest.approx(1251.3336, abs=1e-9)
+    shape = 1.0 / variance_unit
+    cumulant = fsum(6.0 * a**4 / shape**3 for a in stages)
+    square_sd = sqrt(3.0 * variance * variance + cumulant - variance * variance)
+    runs = 200.0
+    assert 4.0 * sqrt(variance / runs) == pytest.approx(10.006, abs=1e-3)
+    assert 4.0 * square_sd / sqrt(runs) == pytest.approx(518.5, abs=0.05)
+    assert 4.0 * sqrt(2.0) * 1.55**2 / sqrt(runs) == pytest.approx(0.961, abs=1e-3)
+    probability = two_fixation_probability()
+    assert probability == pytest.approx(0.9388050867337576, abs=1e-9)
+    assert 4.0 * sqrt(probability * (1.0 - probability) / runs) == pytest.approx(0.0678, abs=1e-4)
+
+
+def letter_rate(eccentricity: float, span: float) -> float:
+    """Return the processing rate of one letter (Seelig et al., 2020, Eqs. 10 and 11).
+
+    Parameters
+    ----------
+    eccentricity : float
+        The letter's distance from the gaze, positive to the right.
+    span : float
+        The half-width of the processing span on either side.
+
+    Returns
+    -------
+    float
+        The inverted parabola of height 3 / (2 (2 span)) that vanishes outside the span.
+    """
+    return 1.5 / (2.0 * span) * max(0.0, 1.0 - (eccentricity / span) ** 2)
+
+
+def normal_density(x: float, mean: float, deviation: float) -> float:
+    """Return the normal density at ``x``.
+
+    Parameters
+    ----------
+    x : float
+        The point.
+    mean : float
+        The mean.
+    deviation : float
+        The standard deviation.
+
+    Returns
+    -------
+    float
+        The density.
+    """
+    z = (x - mean) / deviation
+    return exp(-0.5 * z * z) / (deviation * sqrt(2.0 * pi))
+
+
+def swift_history() -> float:
+    """Return the log likelihood of a fully observed SWIFT history, from Table 1 of Seelig et al. (2020).
+
+    Two one-letter words at 0 and 6 with log frequency 0, so that both ceilings
+    are the intercept 50; one step for the timer, each saccade stage and each
+    word's activation; the gaze at 0. The history: word 0 rises after 10 units,
+    word 1 after 15, the timer ends after 20, the labile stage after 30 (when
+    both activations are 50, so that each word is the target with probability
+    one half), the nonlabile stage after 5, and the saccade after 8, landing at
+    5.5; then 12 units pass with no transition.
+
+    Returns
+    -------
+    float
+        The sum of the log densities of the six transitions, the log probability
+        that nothing happens in the final interval, and the log density of the
+        landing position, each target summed out.
+    """
+    alpha, inhibition, span = 50.0, 0.6, 8.0
+    timer_rate = 1.0 / 250.0
+
+    def words(gaze: float, moving: tuple[bool, bool]) -> list[float]:
+        return [letter_rate(c - gaze, span) / alpha if m else 0.0 for c, m in zip((0.0, 6.0), moving)]
+
+    def timer(foveal: float) -> float:
+        return timer_rate / (1.0 + inhibition * foveal / alpha)
+
+    steps = [
+        ([timer(0.0), 0.0, 0.0, 0.0, *words(0.0, (True, True))], 10.0, 4),
+        ([timer(50.0), 0.0, 0.0, 0.0, *words(0.0, (True, True))], 15.0, 5),
+        ([timer(50.0), 0.0, 0.0, 0.0, *words(0.0, (True, True))], 20.0, 0),
+        ([timer(50.0), 1.0 / 100.0, 0.0, 0.0, *words(0.0, (True, True))], 30.0, 1),
+        ([timer(50.0), 0.0, 1.0 / 50.0, 0.0, *words(0.0, (True, True))], 5.0, 2),
+        ([timer(50.0), 0.0, 0.0, 1.0 / 20.0, *words(0.0, (True, True))], 8.0, 3),
+    ]
+    total = fsum(log(rates[event]) - wait * fsum(rates) for rates, wait, event in steps)
+    terminal = [timer(50.0), 0.0, 0.0, 0.0, *words(5.5, (True, True))]
+    total -= 12.0 * fsum(terminal)
+    near = normal_density(5.5, 0.0 + 0.5, 1.0)
+    far = normal_density(5.5, 6.0 + 0.5 - 0.25 * 6.0, 1.0 + 0.5 * 6.0)
+    total += log(0.5 * near + 0.5 * far)
+    return total
+
+
+def test_swift_history() -> None:
+    """The pinned SWIFT history value is the sum of its transitions, final interval and landing."""
+    assert swift_history() == pytest.approx(SWIFT_HISTORY, abs=1e-12)

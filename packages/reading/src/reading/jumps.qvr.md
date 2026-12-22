@@ -265,37 +265,44 @@ define jump_known() : Bool !{} =
 test "the first clock to ring is the event and its time is the wait" [numbers=float64] =
     expect jump_known()
 
-object Draws : FinSet 4000
+object Tick : FinSet 1
+object Count : Real 2
+object Fraction : Real 1
 
-#! Each run draws the clocks of 4000 jumps from rates 1 and 3 and counts the
-#! jumps that wait at most 0.25, whose probability is 1 - exp(-1), and the
-#! jumps to the second event, whose probability is 3/4. Each frequency must
-#! lie within four binomial standard deviations of its probability, 0.031 and
-#! 0.028.
-program jump_frequency(which : Int) : Draws -> Draws
-    let first : Draws <- sample Exponential(rate=1.0)
-    let second : Draws <- sample Exponential(rate=1.0)
-    let totals <- jump_totals(first, second)
-    let frequency = totals[which] / totals[2]
-    return frequency
+#! A scan whose cell draws `next_jump` itself once per position, at rates 1
+#! and 3, and counts the jumps that wait at most 0.25, whose probability is
+#! 1 - exp(-1), and the jumps to the second event, whose probability is 3/4.
+#! Over 4000 positions each frequency must lie within four binomial
+#! standard deviations of its probability, 0.031 and 0.028.
+program jump_cell(tick, counts_prev) : Tick * Count -> Count
+    let jump <- program next_jump[2](rates)
+    let add <- jump_tally(jump)
+    let counts = counts_prev + add
+    return counts
 
-define jump_totals[Trial : Nat](first : Real[Fin Trial], second : Real[Fin Trial]) : Real[Fin 3] !{} =
-    let counts <- traverse(for t : Fin Trial. t, t -> jump_tally(first[t], second[t]))
-    return sum(counts, axis=0)
+define jump_run = scan(jump_cell, init=c0)
 
-define jump_tally(first : Real, second : Real) : Real[Fin 3] !{} =
-    let drawn <- jump_from[2]([1.0, 3.0], [first, second])
+program jump_frequency(rates : Real[Fin 2], which : Int) : Tick -> Fraction
+    let c0 = [0.0, 0.0]
+    let counts <- apply jump_run [rates, c0]
+    let fraction = counts[which] / 4000.0
+    return fraction
+
+define jump_tally(drawn : D.Result[JumpProblem, D.Option[Jump]]) : Real[Fin 2] !{} =
     case drawn
         D.Ok(D.Some(jump)) =>
-            return [real(jump.elapsed <= 0.25), real(jump.event == 1), 1.0]
+            return [real(jump.elapsed <= 0.25), real(jump.event == 1)]
         _ =>
-            return [0.0, 0.0, 0.0]
+            return [0.0, 0.0]
+
+define draw_ticks() : Int[Fin 4000] !{} =
+    return for i : Fin 4000. 0
 
 test "seeded jumps wait at most 0.25 as often as an exponential clock of the total rate" [numbers=float64, seed=41] =
-    expect jump_frequency(0) == 0.6321205588285577 within 0.031
+    expect jump_frequency(draw_ticks(), [1.0, 3.0], 0) == 0.6321205588285577 within 0.031
 
 test "seeded jumps choose each event in proportion to its rate" [numbers=float64, seed=43] =
-    expect jump_frequency(1) == 0.75 within 0.028
+    expect jump_frequency(draw_ticks(), [1.0, 3.0], 1) == 0.75 within 0.028
 ```
 
 The second test checks the sampler. A negative or infinite rate is refused as `InvalidRates`, and rates that are all zero end the sequence with `Ok(None)`. The test makes no draw, since `qvr test` installs no handler for the `Random` effect, and so it does not check which event the sampler returns or how long it waits. This module does not score a path with possible events. [The SWIFT example](examples/swift.qvr.md) checks `jump_score` for one event against the score of an exponential race in `chronometry.races`, and `path_score` for a path of two events and a final interval.
@@ -323,11 +330,13 @@ define path_law() : Bool !{} =
     let first : PathStep[2] = {rates = [2.0, 3.0], jump = {elapsed = 0.5, event = 0}}
     let second : PathStep[2] = {rates = [0.0, 4.0], jump = {elapsed = 0.25, event = 1}}
     let scored <- path_score[2, 2]([first, second], [1.0, 0.0], 2.0)
+    let faster <- path_score[2, 2]([first, second], [1.5, 2.0], 2.0)
     let expected = (log(2.0) - 0.5 * 5.0) + (log(4.0) - 0.25 * 4.0) - 2.0 * 1.0
-    case scored
-        D.Ok(path) =>
-            return abs(path - expected) < 1e-12
-        D.Err(_) =>
+    let censored = (log(2.0) - 0.5 * 5.0) + (log(4.0) - 0.25 * 4.0) - 2.0 * 3.5
+    case (scored, faster)
+        (D.Ok(path), D.Ok(other)) =>
+            return abs(path - expected) < 1e-12 && abs(other - censored) < 1e-12
+        _ =>
             return false
 
 test "the path program's weight is the sum of the jump scores and the censored final wait" [numbers=float64] =

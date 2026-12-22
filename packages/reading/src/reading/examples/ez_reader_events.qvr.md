@@ -430,4 +430,64 @@ define delayed_sight_fixture() : Bool !{} =
 
 test "the distance for the familiarity check is measured from the gaze that has reached the brain" [numbers=float64] =
     expect delayed_sight_fixture()
+
+#! The first word fails integration at 150 ms with certainty. A first
+#! failure sends attention back to it and marks it repaired; once it is
+#! marked, the same integration succeeds, and attention stays on the second
+#! word, whose lexical timer is due at 400 ms.
+define repaired_fixture() : Bool !{} =
+    let p <- Z.default_params()
+    let first <- Z.fixture_word(0.0, 0.0, 1.0)
+    let second <- Z.fixture_word(7.0, 0.0, 0.0)
+    let words = [first, second]
+    let draws <- unit_draws()
+    let s <- initial(p, 0.0, 0)
+    let integration <- timer(0, 150.0)
+    let lexical <- timer(1, 400.0)
+    let pending = ((((s \ time) \ phase) \ integration) \ lexical) ++ {time = 100.0, phase = Familiarity, integration = integration, lexical = lexical}
+    let marked = (pending \ repairing_through) ++ {repairing_through = D.Some(0)}
+    let fresh <- next_event[2, 1](p, words, pending, draws)
+    let again <- next_event[2, 1](p, words, marked, draws)
+    let fresh_running <- running(fresh.integration)
+    let fresh_back <- names(fresh.lexical, 0)
+    let fresh_mark <- repaired(fresh.repairing_through, 0)
+    let again_running <- running(again.integration)
+    let again_kept <- holds(again.lexical, 1, 400.0)
+    return fresh.time == 150.0 && not fresh_running && fresh_back && fresh_mark && again.time == 150.0 && not again_running && again_kept
+
+test "a word whose integration has failed once does not fail again" [numbers=float64] =
+    expect repaired_fixture()
+
+#! The lexical timer after word `ordinal` of two fails integration, with the
+#! packet's uniform draw 0.5 against a probability `source` of returning to
+#! the failed word.
+define return_word(ordinal : Int, source : Real) : D.Option[Timer] !{} =
+    let p <- Z.default_params()
+    let first : Z.Word[1] = {center = 0.0, letters = [0.0], present = [true], log_frequency = 0.0, predictability = 0.0, integration_mean = 25.0, rapid_failure = 1.0, return_to_source = source}
+    let second : Z.Word[1] = {center = 7.0, letters = [7.0], present = [true], log_frequency = 0.0, predictability = 0.0, integration_mean = 25.0, rapid_failure = 1.0, return_to_source = source}
+    let words = [first, second]
+    let draws <- unit_draws()
+    let s <- initial(p, 0.0, 0)
+    let integration <- timer(ordinal, 150.0)
+    let lexical <- timer(1, 400.0)
+    let failing = (((s \ time) \ integration) \ lexical) ++ {time = 100.0, integration = integration, lexical = lexical}
+    let failed <- next_event[2, 1](p, words, failing, draws)
+    return failed.lexical
+
+#! A failure returns to the failed word when the draw falls below `source`
+#! and to the word before it otherwise, except that a failure on the first
+#! word always returns to the first word.
+define return_fixture() : Bool !{} =
+    let first_stays <- return_word(0, 1.0)
+    let first_returns <- return_word(0, 0.0)
+    let second_stays <- return_word(1, 1.0)
+    let second_returns <- return_word(1, 0.0)
+    let a <- names(first_stays, 0)
+    let b <- names(first_returns, 0)
+    let c <- names(second_stays, 1)
+    let d <- names(second_returns, 0)
+    return a && b && c && d
+
+test "a failed word sends attention back to itself or its predecessor, and the first word to itself" [numbers=float64] =
+    expect return_fixture()
 ```

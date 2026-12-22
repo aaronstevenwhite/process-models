@@ -109,27 +109,15 @@ export module Swift : LandingLaw
 #! The landing position under any landing law: the target is one of the
 #! candidate words, drawn by its log weight and summed out, and the landing
 #! position is scored by the law of the word aimed at, with that word's
-#! parameters. The block scores each word's log density, computed before
-#! it, since a summed block cannot hold a law value of a module parameter
-#! (code-fixes c13).
+#! parameters.
 export module Landings(L : LandingLaw)
     export program landing[Word : Nat](
         parameters : (L.Params)[Fin Word], log_weights : Real[Fin Word], centers : Real[Fin Word],
         launch : Real, dwell : Real, observed : Real,
     ) : Landing -> Landing
-        let densities <- landing_densities(parameters, centers, launch, dwell, observed)
         marginalize target : Word <- Categorical(logits=log_weights)
-            score landed = densities[target]
+            observe observed <- L.law(parameters[target], launch, centers[target], dwell)
         return observed
-
-    define landing_density(p : L.Params, launch : Real, center : Real, dwell : Real, observed : Real) : Real !{} =
-        let law <- L.law(p, launch, center, dwell)
-        return weight_value(log_prob(law, observed))
-
-    define landing_densities[Word : Nat](
-        parameters : (L.Params)[Fin Word], centers : Real[Fin Word], launch : Real, dwell : Real, observed : Real,
-    ) : Real[Fin Word] !{} =
-        traverse(for k : Fin Word. k, k -> landing_density(parameters[k], launch, centers[k], dwell, observed))
 
     export define landing_score[Word : Nat](
         parameters : (L.Params)[Fin Word], log_weights : Real[Fin Word], centers : Real[Fin Word],

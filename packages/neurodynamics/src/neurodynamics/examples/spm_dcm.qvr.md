@@ -55,6 +55,13 @@ define neural_rates[Region : Nat, Input : Nat](
 ) : Real[Fin Region] !{} =
     Spm.rate[Region, Input](p, state, input)
 
+#! The neural states of the regions under a constant input, through the
+#! generic trajectory of a state equation.
+define neural_trajectory[Region : Nat, Input : Nat, Time : Nat](
+    p : Connections[Region, Input], initial : Real[Fin Region], times : Real[Fin Time], input : Real[Fin Input],
+) : Real[Fin Time, Fin Region] !{} =
+    Dynamics.trajectory[Region, Input, Time](Spm, p, initial, times, input)
+
 module RegionalVascular = V.Compose(Coupling.FlowInducing, Balloon.Windkessel, Readout.RevisedReadout)
 
 define vascular_parameters(log_decay : Real, log_transit : Real, log_signal_ratio : Real) : RegionalVascular.Parameters !{} =
@@ -133,6 +140,17 @@ define neural_example() : Bool !{} =
 
 test "modulation changes self-inhibition before the regional neural derivative" [numbers=float64] =
     expect neural_example()
+
+#! One region with log self-inhibition log 2, so that its self-connection is
+#! -0.5 * 2 = -1, and drive 8 under input 1, scaled by 1/16: the state obeys
+#! z' = -z + 1/2 and from 0 reaches (1 - e^-1) / 2 at time 1.
+define neural_path() : Real !{} =
+    let p : Connections[1, 1] = {intrinsic = [[log(2.0)]], input_gain = [[[0.0]]], drive = [[8.0]], state_gain = [[[0.0]]]}
+    let path <- neural_trajectory[1, 1, 2](p, [0.0], [0.0, 1.0], [1.0])
+    return path[1, 0]
+
+test "the neural trajectory of one self-inhibited region approaches half the drive" [numbers=float64] =
+    expect neural_path() == 0.31606027941427883 within 1e-8
 
 define prior_example() : Bool !{} =
     let mask : ConnectionMask[2, 1] = {intrinsic = [[false, true], [false, true]], input_gain = [[[true, false], [false, false]]], drive = [[true], [false]], state_gain = [[[false, false], [false, false]], [[false, false], [true, false]]]}

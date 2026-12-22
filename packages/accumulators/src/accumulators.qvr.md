@@ -245,9 +245,7 @@ export program ballistic_outcome[Clock : Nat](
     thresholds : Real[Fin Clock], start_ranges : Real[Fin Clock], drifts : Real[Fin Clock], spreads : Real[Fin Clock],
     delay : Real, deadline : Real,
 ) : Clock -> Clock
-    let start : Clock <- sample Uniform(low=0.0, high=1.0)
-    let standard : Clock <- sample Normal(loc=0.0, scale=1.0)
-    let finish <- finish_times(thresholds, start_ranges, start, drifts + spreads * standard)
+    let finish : Clock <- sample BallisticFinish(threshold=thresholds, start_range=start_ranges, drift=drifts, drift_sd=spreads)
     let seen <- first_finish(finish, delay, deadline)
     return seen
 
@@ -807,31 +805,48 @@ test "seeded finishing draws fall below the conditional median half of the time"
 test "seeded finishing draws fall below the third conditional quartile three quarters of the time" [numbers=float64, seed=43] =
     expect sampled_fraction(4) == 0.75 within 0.03
 
-#! Each run makes the draws of 4000 races of two clocks and reads each race
-#! with `first_finish`, as `ballistic_outcome` does, with the deadline at
-#! `deadline`. It returns the fraction of races whose outcome is `which`: the
-#! winner's position, or -1 for the deadline.
-program race_outcomes(deadline : Real, which : Int) : Draws -> Draws
-    let first_start : Draws <- sample Uniform(low=0.0, high=1.0)
-    let first_standard : Draws <- sample Normal(loc=0.0, scale=1.0)
-    let second_start : Draws <- sample Uniform(low=0.0, high=1.0)
-    let second_standard : Draws <- sample Normal(loc=0.0, scale=1.0)
-    let first <- finish_times(1.0 + 0.0 * first_start, 0.5 + 0.0 * first_start, first_start, 1.0 + first_standard)
-    let second <- finish_times(1.2 + 0.0 * second_start, 0.3 + 0.0 * second_start, second_start, 0.6 + 0.8 * second_standard)
-    let codes <- outcome_codes(first, second, deadline)
-    let frequency = mean(real(codes == which))
-    return frequency
+object Tick : FinSet 1
+object Tally : Real 3
+object Fraction : Real 1
 
-define outcome_codes[Trial : Nat](first : Real[Fin Trial], second : Real[Fin Trial], deadline : Real) : Int[Fin Trial] !{} =
-    traverse(for t : Fin Trial. t, t -> outcome_code([first[t], second[t]], deadline))
+#! A scan whose cell draws `ballistic_outcome` itself once per position, a
+#! race of two clocks with the deadline at `cutoff`, and counts the races
+#! won by each clock and the races that reach the deadline. Over 4000
+#! positions each count is divided by 4000.
+program race_cell(tick, tally_prev) : Tick * Tally -> Tally
+    let seen <- program ballistic_outcome[2]([1.0, 1.2], [0.5, 0.3], [1.0, 0.6], [1.0, 0.8], 0.0, cutoff)
+    let add <- outcome_tally(seen)
+    let tally = tally_prev + add
+    return tally
 
-define outcome_code(finish : Real[Fin 2], deadline : Real) : Int !{} =
-    let seen <- first_finish[2](finish, 0.0, deadline)
+define race_run = scan(race_cell, init=t0)
+
+#! The fraction of 4000 drawn races, at deadline 0.5, won by each clock and
+#! reaching the deadline.
+program race_fractions() : Tick -> Tally
+    let t0 = [0.0, 0.0, 0.0]
+    let tallies <- apply race_run [cutoff = 0.5, t0]
+    let fractions = tallies / 4000.0
+    return fractions
+
+#! The largest distance between the fractions and their probabilities under
+#! the race likelihood: `finish_mass` for each winner, and
+#! 0.6614948632593977 for the deadline.
+define race_gap(fractions : Real[Fin 3]) : Real !{} =
+    let first <- finish_mass(0, 0.5)
+    let second <- finish_mass(1, 0.5)
+    let expected = [first, second, 0.6614948632593977]
+    return max(abs(fractions - expected))
+
+define outcome_tally(seen : R.Record) : Real[Fin 3] !{} =
     case seen
         R.Finish(winner, time) =>
-            return winner
+            return [real(winner == 0), real(winner == 1), 0.0]
         R.Deadline(time) =>
-            return -1
+            return [0.0, 0.0, 1.0]
+
+define race_ticks() : Int[Fin 4000] !{} =
+    return for i : Fin 4000. 0
 
 #! The probability that `winner` finishes first by `cut`, the integral of the
 #! race program's weight over the winning time by 20-point Gauss-Legendre
@@ -849,14 +864,8 @@ define race_density(first : Ballistic, second : Ballistic, winner : Int, time : 
     let run <- race_weight[2]([first, second], time, status)
     return exp(weight_value(run[1]))
 
-test "the generative race reaches its deadline as often as the likelihood says" [numbers=float64, seed=17] =
-    expect race_outcomes(0.5, -1) == 0.6614948632593977 within 0.03
-
-test "the generative race's first clock wins before the deadline as often as the likelihood says" [numbers=float64, seed=19] =
-    expect race_outcomes(0.5, 0) == finish_mass(0, 0.5) within 0.03
-
-test "the generative race's second clock wins before the deadline as often as the likelihood says" [numbers=float64, seed=23] =
-    expect race_outcomes(0.5, 1) == finish_mass(1, 0.5) within 0.03
+test "the generative race's winners and deadlines occur as often as the likelihood says" [numbers=float64, seed=17, fuel=40000000] =
+    expect race_gap(race_fractions(race_ticks())) == 0.0 within 0.03
 
 #! Two clocks that start at zero with nearly fixed rates 2 and 1 reach the
 #! threshold 1 at 0.5 and 1, so the first wins at 0.5 plus the delay 0.25,

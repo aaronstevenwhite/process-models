@@ -201,6 +201,75 @@ program seeded_first() : Run -> Run
 
 test "a seeded run of the drawn simulation completes with a first fixation near its mean of 298 ms" [numbers=float64, seed=5] =
     expect seeded_first() == 298.0 within 141.5
+
+object Tick : FinSet 1
+object Sums : Real 4
+object Moment : Real 1
+
+#! A scan whose cell runs `simulate` itself once per position, on the line
+#! of two one-letter words seven characters apart with the gaze on the
+#! first, and adds four summaries of the run.
+program run_cell(tick, sums_prev) : Tick * Sums -> Sums
+    let p <- Z.default_params()
+    let first <- Z.fixture_word(0.0, 0.0, 0.0)
+    let second <- Z.fixture_word(7.0, 0.0, 0.0)
+    let words = [first, second]
+    let path <- program simulate[40, 2, 1](p, words, 0.0)
+    let add <- run_summary(path)
+    let sums = sums_prev + add
+    return sums
+
+#! The first fixation's duration and its squared deviation from 298 ms; the
+#! squared deviation of the second fixation's location from the second
+#! word's center; and whether the run completes with two fixations.
+define run_summary(path : Scanpath[40]) : Real[Fin 4] !{} =
+    let duration = path.fixations[0].duration
+    let location = path.fixations[1].location
+    case path.status
+        Completed =>
+            return [duration, (duration - 298.0) * (duration - 298.0), (location - 7.0) * (location - 7.0), real(path.recorded == 2)]
+        _ =>
+            return [duration, (duration - 298.0) * (duration - 298.0), (location - 7.0) * (location - 7.0), 0.0]
+
+define run_all = scan(run_cell, init=s0)
+
+#! The mean of summary `which` over 200 runs.
+program run_mean(which : Int) : Tick -> Moment
+    let s0 = [0.0, 0.0, 0.0, 0.0]
+    let sums <- apply run_all [s0]
+    let average = sums[which] / 200.0
+    return average
+
+define run_ticks() : Int[Fin 200] !{} =
+    return for i : Fin 200. 0
+
+#! Unless the second word is integrated before the first launch, which a
+#! normal approximation puts near probability 2e-4, the first fixation
+#! ends at the first launch, after the fixed delay of 50
+#! ms and the stages L1, M1 and M2, whose gamma multipliers have mean one
+#! and variance 0.22^2, so that its duration has mean 298 ms and variance
+#! 0.0484 (98^2 + 125^2 + 25^2) = 1251.3336. A saccade of seven characters,
+#! the preferred length, has no systematic error and the spread 0.5 + 0.15
+#! * 7 = 1.55, so that the second fixation's squared distance from the
+#! second word's center has mean 1.55^2 = 2.4025. The landing site is
+#! refixated with probability 0.05 times its distance from the center of
+#! the nearest word, so that the run ends with two fixations with
+#! probability 0.9388050867337576, computed by quadrature over the normal
+#! landing site. Over 200 runs, each mean must lie within four standard
+#! errors of its value: 10.006, 518.5, 0.961 and 0.0678, from the standard
+#! deviations of a single run, 35.374, 1833.24 (from the fourth central
+#! moment of the sum of gamma variables), 1.55^2 sqrt(2) and 0.2397.
+test "repeated runs give the first fixation its mean duration" [numbers=float64, seed=61] =
+    expect run_mean(run_ticks(), 0) == 298.0 within 10.006
+
+test "repeated runs give the first fixation the variance of three gamma stages" [numbers=float64, seed=67] =
+    expect run_mean(run_ticks(), 1) == 1251.3336 within 518.5
+
+test "repeated runs land with the spread of a seven-character saccade" [numbers=float64, seed=71] =
+    expect run_mean(run_ticks(), 2) == 2.4025 within 0.961
+
+test "repeated runs refixate the landing site as often as its distance from the center says" [numbers=float64, seed=73] =
+    expect run_mean(run_ticks(), 3) == 0.9388050867337576 within 0.0678
 ```
 
 ## References
