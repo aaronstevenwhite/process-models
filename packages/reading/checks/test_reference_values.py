@@ -19,7 +19,7 @@ REFERENCE = 0.6477264385258688
 NINE_POINT = 0.6480238755333352
 TOLERANCE = 5e-4
 SWIFT_HISTORY = -35.232004219602864
-SWIFT_REFIXATION = -31.02175694888819
+SWIFT_REFIXATION = -31.179700202426066
 SWIFT_PAUSING = -38.1672103393766
 
 
@@ -299,9 +299,9 @@ def swift_refixation() -> float:
     only target; the timer ends after 20, the labile stage after 30, the
     nonlabile stage after 5, and the saccade after 8, landing at 0.5 on word
     0 again, while word 1, still rising, pauses (Section 2.4). The refixation
-    resets the timer and starts a labile stage at once (Section 3, case 3),
-    whose mean is shortened by the factor (Section 2.5); it ends after 25,
-    and then 10 units pass with no transition.
+    resets the timer and starts a labile stage at once, whose mean duration
+    is multiplied by f_r = 1/R (Section 3, case 3, Eq. 25); it ends after
+    25, and then 10 units pass with no transition.
 
     Returns
     -------
@@ -325,7 +325,7 @@ def swift_refixation() -> float:
         ([timer(50.0), 1.0 / 100.0, 0.0, 0.0, *words(0.0, (True, True))], 30.0, 1),
         ([timer(50.0), 0.0, 1.0 / 50.0, 0.0, *words(0.0, (True, True))], 5.0, 2),
         ([timer(50.0), 0.0, 0.0, 1.0 / 20.0, *words(0.0, (True, False))], 8.0, 3),
-        ([timer(50.0), 1.0 / (100.0 * refixation), 0.0, 0.0, *words(0.5, (True, True))], 25.0, 1),
+        ([timer(50.0), 1.0 / (100.0 / refixation), 0.0, 0.0, *words(0.5, (True, True))], 25.0, 1),
     ]
     total = fsum(log(rates[event]) - wait * fsum(rates) for rates, wait, event in steps)
     terminal = [timer(50.0), 0.0, 1.0 / 50.0, 0.0, *words(0.5, (True, True))]
@@ -378,7 +378,7 @@ def swift_pausing() -> float:
 
 
 def test_swift_refixation() -> None:
-    """The pinned refixation history value starts a shortened labile stage and pauses a rising word."""
+    """The pinned refixation history value starts a labile stage at once and pauses a rising word."""
     assert swift_refixation() == pytest.approx(SWIFT_REFIXATION, abs=1e-12)
 
 

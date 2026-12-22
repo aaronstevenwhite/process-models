@@ -106,10 +106,12 @@ test "a complete jump path includes the terminal survival factor" [numbers=float
 #! stages and the execution; the foveal inhibition of the timer; the number
 #! of activation steps; the intercept and frequency slope of the ceilings;
 #! the half-width of the processing span; the length exponent; the target
-#! power; the refixation factor; and the landing law. The restricted model
-#! has no global decay. The mislocated-fixation factor is left out: the
-#! source states it in (0, 1] but fixes it at 1.5, and the same letter
-#! names word length in its mislocation probability.
+#! power; the refixation factor R; and the landing law. The restricted
+#! model has no global decay. The mislocated-fixation factor M is left out,
+#! because which fixations are mislocated is not settled by the source:
+#! Section 3.1 calls a fixation mislocated when it lands on a word other
+#! than the selected target, and Section 2.5 draws it with probability
+#! 0.9 (2 delta / L)^4 in the fixation error delta and the word length L.
 export record SwiftParams {timer_steps : Int, timer_mean : Real, inhibition : Real, labile_steps : Int, labile_mean : Real, nonlabile_steps : Int, nonlabile_mean : Real, execution_steps : Int, execution_mean : Real, activation_steps : Int, intercept : Real, slope : Real, span : Real, length_exponent : Real, power : Real, refixation : Real, landing : T.LinearLanding}
 
 #! A line of text: each word's letter positions, padded to a common length
@@ -126,7 +128,7 @@ export record Transition {elapsed : Real, event : Int}
 #! was started by a refixation, and what the transition did: the rates that
 #! governed it, whether it ended a saccade, how many saccades have ended,
 #! and whether a saccade has ended with no landing position left.
-export family Counters[Word : Nat, Event : Nat] : Type = {timer : Int, labile : D.Option[Int], nonlabile : D.Option[Int], execution : D.Option[Int], words : Int[Fin Word], falling : Bool[Fin Word], done : Bool[Fin Word], gaze : Real, fixated : Int, shortened : Bool, launch : Real, aim : Real[Fin Word], saccades : Int, blocked : Bool, landed : Bool, applied : Real[Fin Event]}
+export family Counters[Word : Nat, Event : Nat] : Type = {timer : Int, labile : D.Option[Int], nonlabile : D.Option[Int], execution : D.Option[Int], words : Int[Fin Word], falling : Bool[Fin Word], done : Bool[Fin Word], gaze : Real, fixated : Int, refixation_program : Bool, launch : Real, aim : Real[Fin Word], saccades : Int, blocked : Bool, landed : Bool, applied : Real[Fin Event]}
 
 define running(counter : D.Option[Int]) : Bool !{} =
     case counter
@@ -165,10 +167,11 @@ define activations[Word : Nat, Event : Nat](p : SwiftParams, ceilings : Real[Fin
 #! timer slowed by the activation of the fixated word, each running stage at
 #! its number of steps over its mean duration, and each unfinished word at
 #! its processing rate scaled by the number of activation steps over the
-#! intercept. A labile stage started by a refixation has its mean shortened
-#! by the refixation factor (Section 2.5). A labile stage at its last step
-#! pauses while a nonlabile stage or a saccade runs (Section 3, case 1), and
-#! a word still rising pauses during a saccade (Section 2.4).
+#! intercept. A labile stage started by a refixation has its mean duration
+#! multiplied by f_r = 1/R (Section 3, case 3, Eq. 25). A labile stage at
+#! its last step pauses while a nonlabile stage or a saccade runs (Section
+#! 3, case 1), and a word still rising pauses during a saccade (Section
+#! 2.4).
 export define counter_rates[Word : Nat, Letter : Nat, Event : Nat](
     p : SwiftParams, line : Line[Word, Letter], ceilings : Real[Fin Word], s : Counters[Word, Event],
 ) : Real[Fin Event] !{} =
@@ -179,8 +182,8 @@ export define counter_rates[Word : Nat, Letter : Nat, Event : Nat](
     let executing <- running(s.execution)
     let last_step <- ends(s.labile, p.labile_steps)
     let paused = last_step && (nonlabile_on || executing)
-    let shrink = select(s.shortened, p.refixation, 1.0)
-    let labile = select(labile_on && not paused, real(p.labile_steps) / (p.labile_mean * shrink), 0.0)
+    let duration_scale = select(s.refixation_program, 1.0 / p.refixation, 1.0)
+    let labile = select(labile_on && not paused, real(p.labile_steps) / (p.labile_mean * duration_scale), 0.0)
     let nonlabile = select(nonlabile_on, real(p.nonlabile_steps) / p.nonlabile_mean, 0.0)
     let execution = select(executing, real(p.execution_steps) / p.execution_mean, 0.0)
     let processing <- A.word_rates[Word, Letter](line.characters, line.present, s.gaze, p.span, p.span, p.length_exponent)
@@ -193,7 +196,7 @@ define timer_event[Word : Nat, Event : Nat](p : SwiftParams, s : Counters[Word, 
     let next = s.timer + 1
     if next >= p.timer_steps then
         let fresh : D.Option[Int] = D.Some(0)
-        return (((s \ timer) \ labile) \ shortened) ++ {timer = 0, labile = fresh, shortened = false}
+        return (((s \ timer) \ labile) \ refixation_program) ++ {timer = 0, labile = fresh, refixation_program = false}
     else
         return (s \ timer) ++ {timer = next}
 
@@ -231,7 +234,7 @@ define execution_event[Word : Nat, Letter : Nat, Event : Nat, Saccade : Nat](p :
             let moved = (((((s \ execution) \ gaze) \ fixated) \ landed) \ saccades) ++ {execution = execution, gaze = landing, fixated = fixated, landed = true, saccades = s.saccades + 1}
             if fixated == s.fixated then
                 let fresh : D.Option[Int] = D.Some(0)
-                return (((moved \ timer) \ labile) \ shortened) ++ {timer = 0, labile = fresh, shortened = true}
+                return (((moved \ timer) \ labile) \ refixation_program) ++ {timer = 0, labile = fresh, refixation_program = true}
             else
                 return moved
         else
@@ -273,7 +276,7 @@ define advance[Word : Nat, Letter : Nat, Event : Nat, Saccade : Nat](
 define initial_counters[Word : Nat, Letter : Nat, Event : Nat](line : Line[Word, Letter], gaze : Real) : Counters[Word, Event] !{} =
     let fixated <- nearest_word[Word](line.centers, gaze)
     let off : D.Option[Int] = D.None
-    return {timer = 0, labile = off, nonlabile = off, execution = off, words = for i : Fin Word. 0, falling = for i : Fin Word. false, done = for i : Fin Word. false, gaze = gaze, fixated = fixated, shortened = false, launch = gaze, aim = for i : Fin Word. 0.0, saccades = 0, blocked = false, landed = false, applied = for k : Fin Event. 0.0}
+    return {timer = 0, labile = off, nonlabile = off, execution = off, words = for i : Fin Word. 0, falling = for i : Fin Word. false, done = for i : Fin Word. false, gaze = gaze, fixated = fixated, refixation_program = false, launch = gaze, aim = for i : Fin Word. 0.0, saccades = 0, blocked = false, landed = false, applied = for k : Fin Event. 0.0}
 
 #! The counters after the last transition, or the initial counters if
 #! there is none.
@@ -341,13 +344,13 @@ export family HistoryProblem : Type
 #! Whether the parameters are in range: every stage and the activation
 #! with at least one step and a positive mean, a positive intercept and
 #! span, a nonnegative inhibition, length exponent and target power, a
-#! refixation factor in (0, 1], and a landing spread that is positive at
+#! positive refixation factor, and a landing spread that is positive at
 #! every distance.
 define valid_parameters(p : SwiftParams) : Bool !{} =
     let finite <- M.finite(p.timer_mean + p.inhibition + p.labile_mean + p.nonlabile_mean + p.execution_mean + p.intercept + p.slope + p.span + p.length_exponent + p.power + p.refixation + p.landing.shift_intercept + p.landing.shift_slope + p.landing.spread_intercept + p.landing.spread_slope)
     let steps = p.timer_steps >= 1 && p.labile_steps >= 1 && p.nonlabile_steps >= 1 && p.execution_steps >= 1 && p.activation_steps >= 1
     let means = p.timer_mean > 0.0 && p.labile_mean > 0.0 && p.nonlabile_mean > 0.0 && p.execution_mean > 0.0
-    return finite && steps && means && p.intercept > 0.0 && p.span > 0.0 && p.inhibition >= 0.0 && p.length_exponent >= 0.0 && p.power >= 0.0 && p.refixation > 0.0 && p.refixation <= 1.0 && p.landing.spread_intercept > 0.0 && p.landing.spread_slope >= 0.0
+    return finite && steps && means && p.intercept > 0.0 && p.span > 0.0 && p.inhibition >= 0.0 && p.length_exponent >= 0.0 && p.power >= 0.0 && p.refixation > 0.0 && p.landing.spread_intercept > 0.0 && p.landing.spread_slope >= 0.0
 
 define history_weight[Word : Nat, Letter : Nat, Event : Nat, Step : Nat, Saccade : Nat](
     p : SwiftParams, line : Line[Word, Letter], gaze : Real, transitions : Transition[Fin Step], final_wait : Real, landings : Real[Fin Saccade],
@@ -418,8 +421,9 @@ define history_fixture() : Real !{} =
 #! Word 0 rises after 5 units, so that it is the only target; the timer ends
 #! after 20, the labile stage after 30, the nonlabile stage after 5 and the
 #! saccade after 8, landing at 0.5 on word 0 again while word 1, still
-#! rising, pauses. The refixation starts a labile stage shortened by the
-#! factor 0.9, which ends after 25, and nothing happens for 10 more.
+#! rising, pauses. The refixation starts a labile stage whose mean duration
+#! is multiplied by 1/0.9, which ends after 25, and nothing happens for 10
+#! more.
 define refixation_fixture() : Real !{} =
     let p <- fixture_params()
     let history : Transition[Fin 6] = [{elapsed = 5.0, event = 4}, {elapsed = 20.0, event = 0}, {elapsed = 30.0, event = 1}, {elapsed = 5.0, event = 2}, {elapsed = 8.0, event = 3}, {elapsed = 25.0, event = 1}]
@@ -452,12 +456,12 @@ define refused[Event : Nat](p : SwiftParams, history : Transition[Fin 6], final_
         D.Err(_) =>
             return true
 
-#! Refusals: a refixation factor above one; a counter vector that is not
+#! Refusals: a refixation factor of zero; a counter vector that is not
 #! four more than the words; a negative wait; and a history that ends fewer
 #! saccades than it has landing positions.
 define refusals() : Bool !{} =
     let p <- fixture_params()
-    let wide = (p \ refixation) ++ {refixation = 1.5}
+    let wide = (p \ refixation) ++ {refixation = 0.0}
     let base : Transition[Fin 6] = [{elapsed = 10.0, event = 4}, {elapsed = 15.0, event = 5}, {elapsed = 20.0, event = 0}, {elapsed = 30.0, event = 1}, {elapsed = 5.0, event = 2}, {elapsed = 8.0, event = 3}]
     let accepted <- refused[6](p, base, 12.0, 5.5)
     let parameters <- refused[6](wide, base, 12.0, 5.5)
@@ -471,8 +475,8 @@ define refusals() : Bool !{} =
 test "a fully observed history scores its transitions, final interval and landing" [numbers=float64] =
     expect history_fixture() == -35.232004219602864 within 1e-12
 
-test "a refixation starts a shortened labile stage and a rising word pauses during the saccade" [numbers=float64] =
-    expect refixation_fixture() == -31.02175694888819 within 1e-12
+test "a refixation starts a labile stage at once and a rising word pauses during the saccade" [numbers=float64] =
+    expect refixation_fixture() == -31.179700202426066 within 1e-12
 
 test "a labile stage at its last step pauses through the nonlabile stage and the saccade" [numbers=float64] =
     expect pausing_fixture() == -38.1672103393766 within 1e-12
