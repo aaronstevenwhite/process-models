@@ -49,7 +49,9 @@ The examples simulate and score two models of eye-movement control. E-Z Reader h
 - [Fixtures for the E-Z Reader tests](src/reading/examples/ez_reader_fixtures.qvr.md). The page defines a one-letter word and a packet of draws at their means, which the tests of the events and of the simulation import. It has no tests of its own.
 - [Simulating E-Z Reader](src/reading/examples/ez_reader_simulation.qvr.md). The page computes the fixations that a run of the model produces. The simulation applies the events in order within a budget of events and returns the fixations in temporal order. The tests check the stage timing at fixed draws and the moments of seeded runs.
 - [The E-Z Reader model](src/reading/examples/ez_reader.qvr.md). The page defines the stages, durations, inputs and saccade targeting of E-Z Reader. The tests check the lexical means at fixed inputs and the landing law against values computed by hand.
-- [The SWIFT model](src/reading/examples/swift.qvr.md). The page computes the SWIFT likelihood of a fully observed history, in which the targets of the saccades are summed out by a chain over the saccades and mislocated fixations are included. Its tests compare target selection, landing densities, processing rates and jump scores with values computed by hand, and the likelihoods of twelve histories with an enumeration over every sequence of targets.
+- [The SWIFT model](src/reading/examples/swift.qvr.md).
+- [The SWIFT counters](src/reading/examples/swift_counters.qvr.md).
+- [The SWIFT likelihood of a history](src/reading/examples/swift_likelihood.qvr.md). The page computes the SWIFT likelihood of a fully observed history, in which the targets of the saccades are summed out by a chain over the saccades and mislocated fixations are included. Its tests compare target selection, landing densities, processing rates and jump scores with values computed by hand, and the likelihoods of twelve histories with an enumeration over every sequence of targets.
 
 ## Checks
 

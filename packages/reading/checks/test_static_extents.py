@@ -1,6 +1,6 @@
 """The SWIFT chain's number of states is a static extent, checked before anything runs.
 
-``chain`` in ``src/reading/examples/swift.qvr.md`` returns a ``Chain`` whose
+``chain`` in ``src/reading/examples/swift_likelihood.qvr.md`` returns a ``Chain`` whose
 states number ``nat_mul(2, nat_mul(Timer, Word))``. A caller that takes the
 chain at that extent checks cleanly; a caller that takes it at any other
 extent is refused by the compiler, so no run-time shape check is needed.
@@ -11,12 +11,13 @@ from pathlib import Path
 from quivers.cli import check_file
 from quivers.packages.workspace import Workspace, package_build
 
-CALLER = """import reading.examples.swift as S
+CALLER = """import reading.examples.swift_counters as C
+import reading.examples.swift_likelihood as S
 
 define states_of(c : S.Chain[2, 1, {states}]) : Real !{{}} =
     return c.unlanded
 
-define chained(p : S.SwiftParams, line : S.Line[2, 1], history : S.Transition[Fin 6]) : Real !{{}} =
+define chained(p : C.SwiftParams, line : C.Line[2, 1], history : C.Transition[Fin 6]) : Real !{{}} =
     let c <- S.chain[2, 1, 6, 1, 1](p, line, 0.0, history, 12.0, [5.5])
     states_of(c)
 """
