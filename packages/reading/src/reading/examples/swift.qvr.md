@@ -735,6 +735,56 @@ define history_checked[Word : Nat, Letter : Nat, Step : Nat, Saccade : Nat, Time
         return D.Ok(weight_value(run[1]))
 ```
 
+```qvr
+#! The parameters of the direct test of `counter_rates`: a timer of 3
+#! steps, labile, nonlabile and execution stages of 2, 3 and 2 steps, and 4
+#! activation steps, so that a stage taken for another shows in its rate.
+define rates_params() : SwiftParams !{} =
+    return {timer_steps = 3, timer_mean = 250.0, inhibition = 0.6, labile_steps = 2, labile_mean = 100.0, nonlabile_steps = 3, nonlabile_mean = 50.0, execution_steps = 2, execution_mean = 20.0, activation_steps = 4, intercept = 50.0, slope = 0.0, span = 8.0, length_exponent = 0.5, power = 1.0, refixation = 0.9, mislocation = 1.5, landing = {shift_intercept = 0.5, shift_slope = 0.25, spread_intercept = 1.0, spread_slope = 0.5}}
+
+#! Three words: letters at 0 and 2, a letter at 5 beside a padded slot, and
+#! a letter at 7.
+define rates_line() : Line[3, 2] !{} =
+    return {characters = [[0.0, 2.0], [5.0, 0.0], [7.0, 0.0]], present = [[true, true], [true, false], [true, false]], centers = [1.0, 5.0, 7.0], log_frequency = [0.0, 0.0, 0.0], max_log_frequency = 1.0}
+
+#! A state at gaze 1 in which word 0 is rising at step 2, word 1 is falling
+#! at step 3, and word 2 is at step 1.
+define rates_state(labile : D.Option[Int], nonlabile : D.Option[Int], execution : D.Option[Int], stretch : Real, done : Bool[Fin 3], fixated : Int) : Counters[3, 7] !{} =
+    return {timer = 0, labile = labile, nonlabile = nonlabile, execution = execution, words = [2, 3, 1], falling = [false, true, false], done = done, gaze = 1.0, fixated = fixated, labile_factor = stretch, launch = 0.0, aim = [0.0, 0.0, 0.0], applied = for k : Fin 7. 0.0}
+
+define rates_close(rates : Real[Fin 7], expected : Real[Fin 7]) : Bool !{} =
+    return sum(abs(rates - expected)) < 1e-15
+
+#! The rates of three states with ceilings 50, 40 and 30, recomputed by
+#! `swift_rates` in checks/test_reference_values.py. In the first, a labile
+#! stage at its first step runs with factor 1/R and word 2 is done. In the
+#! second, the labile stage at its last step pauses while the saccade runs,
+#! and the rising word 0 pauses with it while the falling word 1 does not.
+#! In the third, the same stage pauses while the nonlabile stage runs, no
+#! word is done, and word 1 is fixated, so that its activation slows the
+#! timer.
+define counter_rates_fixture() : Bool !{} =
+    let p <- rates_params()
+    let line <- rates_line()
+    let ceilings = [50.0, 40.0, 30.0]
+    let none : D.Option[Int] = D.None
+    let first : D.Option[Int] = D.Some(0)
+    let last : D.Option[Int] = D.Some(1)
+    let labile <- rates_state(first, none, none, 1.0 / 0.9, [false, false, true], 0)
+    let saccade <- rates_state(last, none, first, 1.0, [false, false, true], 0)
+    let program <- rates_state(last, first, none, 1.0, [false, false, false], 1)
+    let a <- counter_rates[3, 2, 7](p, line, ceilings, labile)
+    let b <- counter_rates[3, 2, 7](p, line, ceilings, saccade)
+    let c <- counter_rates[3, 2, 7](p, line, ceilings, program)
+    let x <- rates_close(a, [0.00923076923076923, 0.018, 0.0, 0.0, 0.010440873565957616, 0.005625, 0.0])
+    let y <- rates_close(b, [0.00923076923076923, 0.0, 0.0, 0.1, 0.0, 0.005625, 0.0])
+    let z <- rates_close(c, [0.008823529411764707, 0.0, 0.06, 0.0, 0.010440873565957616, 0.005625, 0.00328125])
+    return x && y && z
+
+test "each counter's rate follows Table 1, with a labile stage at its last step paused during a saccade program" [numbers=float64] =
+    expect counter_rates_fixture()
+```
+
 ### Tests of the likelihood
 
 The tests share two one-letter words centered at 0 and 6, both of log frequency 0, so that both ceilings are 50. In `fixture_params` the timer, each stage and the activation have one step. The means are 250, 100, 50 and 20, and the remaining parameters are $h = 0.6$, $\alpha = 50$, $\beta = 0.75$, a span of 8, $\eta = 0.5$, $\gamma = 1$, $R = 0.9$ and $M = 1.5$, with a landing shift of $0.5 - 0.25d$ and a landing spread of $1 + 0.5d$ at launch distance $d$. Every likelihood below is compared to within $10^{-12}$.

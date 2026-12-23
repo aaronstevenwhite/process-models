@@ -895,3 +895,110 @@ def test_ez_landing_mixture() -> None:
     mixed = log(0.25 * exp(alone) + 0.75 * exp(normal_log_density(8.1, far_mean, far_spread)))
     assert alone == pytest.approx(EZ_LANDING_ALONE, abs=1e-12)
     assert mixed == pytest.approx(EZ_LANDING_MIXTURE, abs=1e-12)
+
+
+def swift_rates(
+    stages: tuple[int | None, int | None, int | None],
+    factor: float,
+    words: list[int],
+    falling: list[bool],
+    done: list[bool],
+    gaze: float,
+    fixated: int,
+) -> list[float]:
+    """Return the rate of every SWIFT counter in one state (Seelig et al., 2020, Table 1).
+
+    The parameters are those of the direct test of `counter_rates`: a timer of
+    3 steps and mean 250 with foveal inhibition 0.6; labile, nonlabile and
+    execution stages of 2, 3 and 2 steps and means 100, 50 and 20; 4
+    activation steps; intercept 50; a span of 8 on either side; and a length
+    exponent of 0.5. The line has three words with ceilings 50, 40 and 30:
+    letters at 0 and 2, a letter at 5 and a padded slot, and a letter at 7.
+    A labile stage at its last step pauses while a nonlabile stage or a
+    saccade runs (Section 3.2, case 1), and a word still rising pauses during
+    a saccade (Section 2.4).
+
+    Parameters
+    ----------
+    stages : tuple[int | None, int | None, int | None]
+        The step of the labile, nonlabile and execution stages, or None for a
+        stage that is not running.
+    factor : float
+        The factor by which the labile stage's mean duration is multiplied.
+    words : list[int]
+        Each word's activation counter.
+    falling : list[bool]
+        Whether each word is falling.
+    done : list[bool]
+        Whether each word is done.
+    gaze : float
+        The gaze position.
+    fixated : int
+        The fixated word.
+
+    Returns
+    -------
+    list[float]
+        The rates of the timer, the three stages and the three words.
+    """
+    timer_steps, timer_mean, inhibition = 3, 250.0, 0.6
+    labile_steps, labile_mean = 2, 100.0
+    nonlabile_steps, nonlabile_mean = 3, 50.0
+    execution_steps, execution_mean = 2, 20.0
+    activation_steps, intercept, span, exponent = 4, 50.0, 8.0, 0.5
+    ceilings = (50.0, 40.0, 30.0)
+    letters = ((0.0, 2.0), (5.0,), (7.0,))
+    labile, nonlabile, execution = stages
+    activation = ceilings[fixated] * words[fixated] / activation_steps
+    timer = timer_steps / timer_mean / (1.0 + inhibition * activation / intercept)
+    saccade = nonlabile is not None or execution is not None
+    paused = labile is not None and labile + 1 >= labile_steps and saccade
+    labile_rate = labile_steps / (labile_mean * factor) if labile is not None and not paused else 0.0
+    nonlabile_rate = nonlabile_steps / nonlabile_mean if nonlabile is not None else 0.0
+    execution_rate = execution_steps / execution_mean if execution is not None else 0.0
+    rates = [timer, labile_rate, nonlabile_rate, execution_rate]
+    for j, positions in enumerate(letters):
+        moving = not done[j] and (execution is None or falling[j])
+        processing = fsum(letter_rate(c - gaze, span) for c in positions) / len(positions) ** exponent
+        rates.append(activation_steps / intercept * processing if moving else 0.0)
+    return rates
+
+
+SWIFT_RATES_LABILE = [
+    0.00923076923076923,
+    0.018,
+    0.0,
+    0.0,
+    0.010440873565957616,
+    0.005625,
+    0.0,
+]
+SWIFT_RATES_SACCADE = [
+    0.00923076923076923,
+    0.0,
+    0.0,
+    0.1,
+    0.0,
+    0.005625,
+    0.0,
+]
+SWIFT_RATES_PROGRAM = [
+    0.008823529411764707,
+    0.0,
+    0.06,
+    0.0,
+    0.010440873565957616,
+    0.005625,
+    0.00328125,
+]
+
+
+def test_swift_counter_rates() -> None:
+    """The rates of three states: a labile stage of factor 1/R, a labile stage at its last step paused
+    during a saccade, and the same stage paused while the nonlabile stage runs, with word 1 fixated."""
+    labile = swift_rates((0, None, None), 1.0 / 0.9, [2, 3, 1], [False, True, False], [False, False, True], 1.0, 0)
+    saccade = swift_rates((1, None, 0), 1.0, [2, 3, 1], [False, True, False], [False, False, True], 1.0, 0)
+    program = swift_rates((1, 0, None), 1.0, [2, 3, 1], [False, True, False], [False, False, False], 1.0, 1)
+    assert labile == pytest.approx(SWIFT_RATES_LABILE, abs=1e-15)
+    assert saccade == pytest.approx(SWIFT_RATES_SACCADE, abs=1e-15)
+    assert program == pytest.approx(SWIFT_RATES_PROGRAM, abs=1e-15)
