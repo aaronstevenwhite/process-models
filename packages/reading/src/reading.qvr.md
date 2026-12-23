@@ -107,7 +107,7 @@ These tests support the stated behavior for the positions they try. The type che
 - Engbert, R., & Krügel, A. (2010). Readers use Bayesian estimation for eye movement control. *Psychological Science*, 21(3), 366–371. [doi:10.1177/0956797610362060](https://doi.org/10.1177/0956797610362060)
   Cited in [`reading.targeting`](reading/targeting.qvr.md).
 - Engbert, R., Nuthmann, A., Richter, E. M., & Kliegl, R. (2005). SWIFT: A dynamical model of saccade generation during reading. *Psychological Review*, 112(4), 777–813. [doi:10.1037/0033-295X.112.4.777](https://doi.org/10.1037/0033-295X.112.4.777)
-  Cited in [`reading.activation`](reading/activation.qvr.md), [`reading.targeting`](reading/targeting.qvr.md), and [the SWIFT example](reading/examples/swift.qvr.md).
+  Cited in [`reading.activation`](reading/activation.qvr.md), [`reading.targeting`](reading/targeting.qvr.md), and [the SWIFT model example](reading/examples/swift.qvr.md).
 - Just, M. A., Carpenter, P. A., & Woolley, J. D. (1982). Paradigms and processes in reading comprehension. *Journal of Experimental Psychology: General*, 111(2), 228–238. [doi:10.1037/0096-3445.111.2.228](https://doi.org/10.1037/0096-3445.111.2.228)
   Cited in [`reading.links`](reading/links.qvr.md) and [`reading.selfpaced`](reading/selfpaced.qvr.md).
 - McConkie, G. W., & Rayner, K. (1975). The span of the effective stimulus during a fixation in reading. *Perception & Psychophysics*, 17(6), 578–586. [doi:10.3758/BF03203972](https://doi.org/10.3758/BF03203972)
@@ -121,7 +121,7 @@ These tests support the stated behavior for the positions they try. The type che
 - Reichle, E. D., Warren, T., & McConnell, K. (2009). Using E-Z Reader to model the effects of higher level language processing on eye movements during reading. *Psychonomic Bulletin & Review*, 16(1), 1–21. [doi:10.3758/PBR.16.1.1](https://doi.org/10.3758/PBR.16.1.1)
   Cited in [the E-Z Reader example](reading/examples/ez_reader.qvr.md), [its events](reading/examples/ez_reader_events.qvr.md), and [its simulation](reading/examples/ez_reader_simulation.qvr.md).
 - Seelig, S. A., Rabe, M. M., Malem-Shinitski, N., Risse, S., Reich, S., & Engbert, R. (2020). Bayesian parameter estimation for the SWIFT model of eye-movement control during reading. *Journal of Mathematical Psychology*, 95, 102313. [doi:10.1016/j.jmp.2019.102313](https://doi.org/10.1016/j.jmp.2019.102313) Preprint: [arXiv:1901.11110v3](https://arxiv.org/abs/1901.11110v3)
-  Cited in [`reading.activation`](reading/activation.qvr.md), [`reading.targeting`](reading/targeting.qvr.md), and [the SWIFT example](reading/examples/swift.qvr.md).
+  Cited in [`reading.activation`](reading/activation.qvr.md), [`reading.targeting`](reading/targeting.qvr.md), [the SWIFT model example](reading/examples/swift.qvr.md), [its counters](reading/examples/swift_counters.qvr.md), and [its likelihood](reading/examples/swift_likelihood.qvr.md).
 
 ### Software
 

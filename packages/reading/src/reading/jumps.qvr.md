@@ -330,7 +330,7 @@ The block below compares the scores with the closed forms. The property requires
 
 The last test covers two boundary cases. A path with no steps whose final interval has a negative rate is refused as `InvalidRates`, and a wait of zero has a score of exactly zero, that is, a probability of one.
 
-[The SWIFT example](examples/swift.qvr.md) uses `jump_path` in the likelihood of a history, and it checks `jump_score` and `path_score` at inputs of its own.
+[The SWIFT counters](examples/swift_counters.qvr.md) score each segment of a history with `jump_path`, and [The SWIFT model](examples/swift.qvr.md) checks `jump_score` and `path_score` at inputs of its own.
 
 ```qvr
 define jump_law(r0 : Int, r1 : Int, wait : Int, event : Int) : Bool !{} =

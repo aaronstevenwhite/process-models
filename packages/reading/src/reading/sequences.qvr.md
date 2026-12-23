@@ -19,7 +19,7 @@ One of the candidates can represent the end of the trial, so that the number of 
 
 The module states the fixation as a program over a law value. `fixation[Location](law, logits, selected, duration, status, upper)` observes the location `selected` from a categorical distribution whose logits are the scores, and it observes the duration from `law` under a censoring status. The status is 0 for an exact duration, 1 for a lower bound, $-1$ for an upper bound and 2 for an interval from `duration` to `upper`, which is read for intervals only. The weight of the program is thus the log density above, with $f$ replaced by the probability of the recorded event when the duration is censored.
 
-`placement[Location](logits, selected)` is the fixation whose duration was not recorded, and it observes the location alone, so that only the location contributes to its weight. Neither program validates its arguments.
+`placement[Location](logits, selected)` is the fixation whose duration was not recorded, and it observes the location alone, so that only the location contributes to its weight. Both are programs into the one-point object `Fixation`, and each returns the point of that object, which carries no information. Neither program validates its arguments.
 
 ### The scores
 

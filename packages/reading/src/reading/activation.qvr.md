@@ -38,7 +38,7 @@ $$\frac{s}{\tau}\, \Big(1 + h\, \frac{a}{\alpha}\Big)^{-1},$$
 
 where $s$ is the number of steps, $\tau$ the mean interval between saccades without inhibition, and $a$ the activation of the fixated word. The rate is in events per unit of $\tau$. A word that is difficult, and thus highly activated, delays the next saccade by an amount that depends on $h$. Seelig et al. write $N_t$ for $s$ and $t_{\mathrm{sac}}$ for $\tau$.
 
-None of the four functions has an effect, and none checks its arguments. The first test in this module checks `activation_ceiling` for two words, where the more frequent word has the lower ceiling. The second checks that `word_rates` gives a one-letter word at the gaze the rate $\lambda(0) = 0.375$ when both extents are 2, and gives a word with no present letter the rate zero. [The SWIFT example](examples/swift.qvr.md) checks `character_rate` at the gaze and outside the field, `word_rates` on a padded table, and `timer_rate` at one setting.
+None of the four functions has an effect, and none checks its arguments. The first test in this module checks `activation_ceiling` for two words, where the more frequent word has the lower ceiling. The second checks that `word_rates` gives a one-letter word at the gaze the rate $\lambda(0) = 0.375$ when both extents are 2, and gives a word with no present letter the rate zero. [The SWIFT model](examples/swift.qvr.md) checks `character_rate` at the gaze and outside the field, `word_rates` on a padded table, and `timer_rate` at one setting.
 
 The block below defines the four functions and the two tests, together with the private `letter_rates`, which applies `character_rate` to the letters of one word and which `word_rates` applies in turn to every word.
 

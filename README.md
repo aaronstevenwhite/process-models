@@ -29,7 +29,7 @@ The table lists the members in manifest order. No member depends on another. `ac
 
 ## Examples
 
-- [Scoring two candidate accumulators](examples/accumulator_deadline/src/accumulator_deadline.qvr.md) asks what a trial without a response contributes to a likelihood under a race of linear ballistic accumulators. It uses `accumulators` and the race records of `chronometry`, and it lives in `examples/accumulator_deadline`. Run `qvr ci source --member accumulator_deadline` at the workspace root to check it.
+- [Scoring two candidate accumulators](examples/accumulator_deadline/src/accumulator_deadline.qvr.md) asks what a trial without a response contributes to a likelihood under a race of linear ballistic accumulators. It uses `accumulators` and the race records of `chronometry`, and it is in `examples/accumulator_deadline`. Run `qvr ci source --member accumulator_deadline` at the workspace root to check it.
 
 ## Development
 
@@ -49,7 +49,7 @@ The workspace must be in the public `aaronstevenwhite/process-models` repository
 
 ### Checks before a release
 
-On pull requests and pushes to `main`, the layout job checks the member manifests. The source job builds each member against its path-linked siblings and the Time Series packages at the commit that `.github/qvr-ci.toml` pins, and it runs the member's literate tests on Linux and macOS. The setup action names the released Quivers version.
+On pull requests and pushes to `main`, the layout job checks the member manifests. The source job builds each member against its path-linked siblings and the Time Series packages at the commit that `.github/qvr-ci.toml` pins, and it runs the member's literate tests on Linux and macOS. The setup action pins the released Quivers version.
 
 ### Publishing a release
 
@@ -96,4 +96,4 @@ See the [workspace changelog](CHANGELOG.md) for changes shared by the members.
 
 ## License
 
-The workspace uses the [MIT license](LICENSE). Copyright (c) 2026 Aaron Steven White. Each member carries the same license in its own directory.
+The workspace uses the [MIT license](LICENSE). Copyright (c) 2026 Aaron Steven White. Each member has the same license in its own directory.

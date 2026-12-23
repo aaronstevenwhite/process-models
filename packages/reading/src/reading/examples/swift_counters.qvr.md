@@ -1,9 +1,15 @@
 ---
 title: "The SWIFT counters"
-description: "The parameters, counters, transitions and rates of the SWIFT model."
+description: "States the parameters, counters, transitions and rates of the SWIFT model, and scores a segment of a history as a path of its jump process."
 ---
 
-This page states the counters of SWIFT and the rates at which they move.
+A likelihood for SWIFT needs the probability of any stretch of the model's history, and that probability depends on the state of the model after each transition of the stretch and on the rates that held before it. It thus needs a statement of the state, of the change that each transition makes to it, and of the rate of every transition.
+
+We follow the formulation of SWIFT by [Seelig et al. (2020, §2)](https://doi.org/10.1016/j.jmp.2019.102313), in which the state of the model is a vector of counters: one each for the timer, the labile and the nonlabile stage of saccade programming and the execution of the saccade, and one for the processing of each word. A transition moves one counter by one step, and the rate of each counter depends on the whole state. The section, equation and table numbers that we cite are those of the preprint of that paper ([arXiv:1901.11110v3](https://arxiv.org/abs/1901.11110v3)).
+
+This example states the parameters of the model, the line of text, the counters, the change that each transition makes to them, and their rates. It then scores a segment of a history, run from a given starting state, as a [path](../jumps.qvr.md#a-path) of timed events. [The SWIFT likelihood of a history](swift_likelihood.qvr.md) sums these scores over the unobserved targets of the saccades, and [The SWIFT model](swift.qvr.md) checks the functions of the package that the rates call.
+
+The imports below bring in the three modules of the package that provide the rates, the target weights and the program for a path, together with `std.data`, which provides the option type of a stage counter, and `std.weights`, whose `weigh` handler reads the weight of a path.
 
 ```qvr
 import reading.activation as A
@@ -24,7 +30,10 @@ Table 2 lists no decay constant $\omega$. We infer from its absence that the glo
 A `Line[Word, Letter]` holds the text: the letter positions of each word, padded to a common length with a mask `present`, the center and the log frequency of each word, and the largest log frequency of the corpus.
 
 ## Counters, transitions and rates
-A `Transition` holds the time `elapsed` since the previous transition and the number `event` of the counter that moved, which is 0 for the timer, 1, 2 and 3 for the labile stage, the nonlabile stage and the execution of the saccade, and $4 + j$ for word $j$. A line of `Word` words thus has `Word + 4` counters, and `chain` states this number in the types as the extent `nat_add(Word, 4)`. A `Counters` record holds the state after a transition, together with the rates that governed that transition.
+
+A `Transition` holds the time `elapsed` since the previous transition and the number `event` of the counter that moved, which is 0 for the timer, 1, 2 and 3 for the labile stage, the nonlabile stage and the execution of the saccade, and $4 + j$ for word $j$. A line of `Word` words thus has `Word + 4` counters. The declarations below take this number as the static extent `Event`, and `chain` of [The SWIFT likelihood of a history](swift_likelihood.qvr.md#the-programs-and-the-score) supplies it as `nat_add(Word, 4)`.
+
+A `Counters` record holds the state after a transition. Beside the counters, the gaze and the fixated word, it holds the factor by which the mean duration of the running labile stage is multiplied, the target weights at the last selection, the launch site of the last saccade program, and the rates that governed the transition.
 
 The counters move as follows.
 
@@ -34,9 +43,19 @@ The counters move as follows.
 - The last step of the execution counter ends the saccade. The eyes are then at the observed landing position, and the fixated word is the word whose center is nearest to it, which `nearest_word` finds.
 - The counter of a word rises one step at a time to the number of activation steps and then falls one step at a time to zero, after which the word is done. The activation of the word is its ceiling, from `A.activation_ceiling`, times the fraction of the steps that its counter has reached.
 
-`counter_rates` gives the rate of every counter in a state ([Seelig et al., 2020, Table 1](https://doi.org/10.1016/j.jmp.2019.102313)). The rate of the timer is `A.timer_rate` at the activation of the fixated word. The rate of a running stage is its number of steps divided by its mean duration, where the mean of a labile stage is first multiplied by the factor described in the next section, and the rate of an unfinished word is its processing rate, from `A.word_rates`, times the number of activation steps divided by the intercept.
+`counter_rates` gives the rate of every counter in a state ([Seelig et al., 2020, Table 1](https://doi.org/10.1016/j.jmp.2019.102313)). The rate of the timer is `A.timer_rate` at the activation of the fixated word. The rate of a running stage is its number of steps divided by its mean duration, where the mean of a labile stage is first multiplied by its factor, and the rate of an unfinished word is its processing rate, from `A.word_rates`, times the number of activation steps divided by the intercept. The factor of a labile stage is one unless a refixation or a mislocated fixation started the stage ([Seelig et al., 2020, §3.2, Eq. 25](https://doi.org/10.1016/j.jmp.2019.102313)), and [The SWIFT likelihood of a history](swift_likelihood.qvr.md#refixations-and-mislocated-fixations) sets it.
 
 Two of these rates are zero for part of the time. A labile stage at its last step pauses while a nonlabile stage or a saccade runs ([Seelig et al., 2020, §3.2, case 1](https://doi.org/10.1016/j.jmp.2019.102313)), so that a history in which it ends during that time has probability zero. A word whose activation is still rising pauses during a saccade, while a word whose activation is falling continues ([Seelig et al., 2020, §2.4](https://doi.org/10.1016/j.jmp.2019.102313)).
+
+## The score of a segment
+
+`segment_run` runs the transitions from position `first` to position `last` of a history from the counters `start`, followed by an interval of `final_wait` without a transition. It returns a `Run`, which holds the log probability of the segment, the counters at its end and their timer step. The log probability is the weight of the program `J.jump_path` on the waits and the events of the segment, at the rates that `counter_rates` gives in the state before each transition and, for the final interval, in the state at the end.
+
+The segment is padded to the length of the history. A padded position is a jump at a unit rate after no time, which has probability one, and it leaves the counters unchanged.
+
+Every definition on this page has the empty effect row, and none validates its arguments. `history_score` of [The SWIFT likelihood of a history](swift_likelihood.qvr.md#the-programs-and-the-score) validates the parameters and the history before any segment is run.
+
+The block below defines the records `SwiftParams` and `Transition`, the families `Line`, `Counters` and `Run`, `nearest_word`, `counter_rates`, the private rules for the five kinds of transition, and `segment_run`.
 
 ```qvr
 #! The parameters of the restricted model of Seelig et al. (2020, Section
@@ -237,6 +256,14 @@ export define segment_run[Word : Nat, Letter : Nat, Event : Nat, Step : Nat](
     let path <- path_weight[Event, Step](rates, waits, events, terminal, final_wait)
     return {score = weight_value(path[1]), last = end, timer = end.timer}
 ```
+
+## Examples
+
+The test evaluates `counter_rates` at three states of a line of three words whose ceilings are 50, 40 and 30. The timer has 3 steps, the labile, nonlabile and execution stages have 2, 3 and 2 steps, and the activation has 4 steps, so that a rate computed from the steps of the wrong stage would differ from the expected one. In each state the gaze is at 1, word 0 is rising at step 2, word 1 is falling at step 3, and word 2 is at step 1.
+
+In the first state a labile stage at its first step runs with the factor $1/R$ of a refixation, where $R = 0.9$, and word 2 is done. In the second the labile stage is at its last step and pauses while the saccade runs, and the rising word 0 pauses with it while the falling word 1 does not. In the third the same stage pauses while the nonlabile stage runs, no word is done, and word 1 is fixated, so that its activation slows the timer.
+
+The test requires the seven rates of each state to agree with reference values, with the absolute differences summing to less than $10^{-15}$. `swift_rates` in `checks/test_reference_values.py` recomputes the reference values from Table 1 with the Python standard library.
 
 ```qvr
 #! The parameters of the direct test of `counter_rates`: a timer of 3

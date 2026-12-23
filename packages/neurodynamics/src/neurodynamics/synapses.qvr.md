@@ -23,7 +23,7 @@ and so a filter can be simulated from two numbers, $v$ and $\dot v$, without sto
 
 Four functions evaluate these equations at a point. `impulse` returns $h$ at a lag, which is zero for a negative lag, and `acceleration` returns $\ddot v$. `filter_rate` returns the time derivative of the filter state, $(\dot v, \ddot v)$, in the form that an integrator expects. `drive_rate` returns the contribution of the input alone, $(0, H\kappa r)$, for models in which part of the input is noise.
 
-The module fixes no units, so the gain carries the unit of the potential and the rate constant the inverse of the unit of time. It also assumes without checking that the gain and the rate constant are positive. With a rate constant that is not positive, the equations still evaluate, but the response no longer returns to rest.
+The module fixes no units, so the gain has the unit of the potential and the rate constant the inverse of the unit of time. It also assumes without checking that the gain and the rate constant are positive. With a rate constant that is not positive, the equations still evaluate, but the response no longer returns to rest.
 
 ## From potential to firing rate
 

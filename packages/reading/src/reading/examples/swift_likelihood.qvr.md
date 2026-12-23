@@ -1,9 +1,15 @@
 ---
 title: "The SWIFT likelihood of a history"
-description: "The likelihood of a fully observed SWIFT history, with the unobserved saccade targets summed out."
+description: "Computes the likelihood of a SWIFT history in which every transition is observed, with the unobserved targets of the saccades summed out by a chain over the saccades."
 ---
 
-This page computes the SWIFT likelihood of a history in which every transition is observed.
+A history of SWIFT in which every transition of the model is observed still leaves one quantity unobserved, the word at which each saccade was aimed, and so the likelihood of the history sums over the targets of its saccades. The sum is not a product of one sum for each saccade, because the target of a saccade decides whether its landing resets the timer, and a reset changes the probability of transitions that follow later saccades. This example computes the likelihood with a chain over the saccades.
+
+We follow the formulation of SWIFT by [Seelig et al. (2020, §2)](https://doi.org/10.1016/j.jmp.2019.102313), in which the state of the model is a vector of counters: one each for the timer, the labile and the nonlabile stage of saccade programming and the execution of the saccade, and one for the processing of each word. A history consists of the transitions of the counters, each with the time since the one before it, a final interval without a transition, and the landing position of each saccade. The section, equation and table numbers that we cite are those of the preprint of that paper ([arXiv:1901.11110v3](https://arxiv.org/abs/1901.11110v3)).
+
+We first state how a landing changes the counters, then the sum over the targets, and then the programs that compute it. The parameters, the line of text, the counters, their rates and the score of a segment of transitions are those of [The SWIFT counters](swift_counters.qvr.md), and [The SWIFT model](swift.qvr.md) checks the functions of the package on which they depend.
+
+The imports below bring in the declarations of the counters, the activation ceilings of [`reading.activation`](../activation.qvr.md), the landing law of [`reading.targeting`](../targeting.qvr.md), and the modules of `std` that provide options and results, infinities and the test of finiteness, and the `weigh` handler.
 
 ```qvr
 import reading.activation as A
@@ -14,11 +20,7 @@ import std.math as M
 import std.weights as weights
 ```
 
-## The likelihood of a history
-
-A history consists of the transitions of the counters, each with the time since the one before it, a final interval without a transition, and the landing position of each saccade. No counter records the word at which a saccade was aimed, and so the likelihood of a history sums over the targets of its saccades. We first state the model as the example implements it, then the sum over the targets, and then the programs that compute it.
-
-### Refixations and mislocated fixations
+## Refixations and mislocated fixations
 
 A landing on the word that was fixated before the saccade is a refixation. A landing on a word other than the selected target is a mislocated fixation, in the definition of [Seelig et al. (2020, §3.1)](https://doi.org/10.1016/j.jmp.2019.102313). Section 2.5 of the same paper defines mislocated fixations differently, as events that occur with a stated probability, and we do not use that definition.
 
@@ -28,33 +30,33 @@ For a fixation that is both a refixation and mislocated, the source writes $f^{r
 
 A landing that is neither a refixation nor mislocated leaves the timer at its step and a running labile stage at its step. After any landing, no nonlabile stage and no saccade is running.
 
-### The sum over targets
+## The sum over targets
 
 The target of a saccade enters the likelihood in two places. The landing position is distributed by the landing law of the target, and the target decides whether the landing is mislocated and thus whether it resets the timer. Since a reset changes which later step of the timer is its last, the target of one saccade changes the probability of transitions that follow later saccades, and the sum over the targets does not separate into one sum for each saccade.
 
 We compute the sum with a chain over the saccades. The state of the chain at a landing is the step of the timer, whether a labile stage is running, and the target of the saccade that landed. With `Timer` timer steps and `Word` words there are `2 Timer Word` states, and the types state this number as the extent `nat_mul(2, nat_mul(Timer, Word))`. A `Hidden` record is a state decoded from its index.
 
-The landings divide the transitions into segments, of which the last ends with the final interval. The probability of a segment depends on the counters at its start, and so `chain` runs each segment from every start that the states allow. There is one start for each timer step with no labile stage running, one for each timer step with a labile stage running, and one for the counters that a reset leaves, which makes `2 Timer + 1` runs for each segment. The score of a `Run` is the weight of `J.jump_path` on the transitions of the segment at the rates of `counter_rates`.
+The landings divide the transitions into segments, of which the last ends with the final interval. The probability of a segment depends on the counters at its start, and so `chain` runs each segment from every start that the states allow. There is one start for each timer step with no labile stage running, one for each timer step with a labile stage running, and one for the counters that a reset leaves, which makes `2 Timer + 1` runs for each segment. Each run is a `Run` of [`segment_run`](swift_counters.qvr.md#the-score-of-a-segment), whose score is the weight of the `jump_path` program of [`reading.jumps`](../jumps.qvr.md#a-path) on the transitions of the segment at the rates of `counter_rates`.
 
 A state does not record the step of a running labile stage. `landing_labile` reads that step, for each timer step, from the first of the segment's runs of positive probability that ends at that timer step with a labile stage running, where the runs are taken in the order just given. If no run does, the result is `D.None`, and the chain gives probability zero to the state with that timer step and a running labile stage.
 
 This rule assumes that every such run ends with the labile stage at the same step. The argument is that a labile stage running at a landing was started by the timer after the target of that saccade was selected, and that each labile transition since then has moved it one step, so that its step is determined by the step of the timer. We do not prove this assumption. The tests below support it through twelve histories whose likelihoods agree with enumerations that carry every counter along every sequence of targets.
 
-### The programs and the score
+## The programs and the score
 
 `chain[Word, Letter, Step, Saccade, Timer]` returns the tables of the chain as a `Chain` record. For each saccade and each previous state it holds the score of the segment that the saccade ends, the launch site of the saccade, and the log probability of each next state. The segment is run from the reset counters if the landing before it was a refixation or missed the target of the previous state, and from the carried timer step and labile stage otherwise. The log probability of a next state is the log weight of its target at the selection, if its timer step and labile stage are those with which the run ends, and $-\infty$ otherwise.
 
 `saccade_step` is the cell of the chain. It scores the segment, sums out the next state, and observes the landing position from `T.Swift.law` for the target of that state. At the last saccade it also scores the transitions after the landing and the final interval, from the next state. The landing is observed in the cell, and not through `T.Landings` of [`reading.targeting`](../targeting.qvr.md), because `Landings` sums the target out of each saccade separately, while here the target is part of the state.
 
-`swift_history[Word, Letter, Step, Saccade, Timer]` builds the chain and runs it over the saccades with the program `saccades`. Both are programs into the one-point object `History`. Each returns the point of that object, which carries no information, and the meaning of `swift_history` is the weight that it puts on the history, that is, the likelihood. For a history without a saccade the chain has no step, and `swift_history` scores the transitions and the final interval directly.
+`swift_likelihood[Word, Letter, Step, Saccade, Timer]` builds the chain and runs it over the saccades with the program `saccades`. Both are programs into the one-point object `History`. Each returns the point of that object, which carries no information, and the meaning of `swift_likelihood` is the weight that it puts on the history, that is, the likelihood. For a history without a saccade the chain has no step, and `swift_likelihood` scores the transitions and the final interval directly.
 
-`history_score` validates its arguments and returns the weight of `swift_history`, which it reads with the `weigh` handler of `std.weights`. Its result is a `D.Result[HistoryProblem, Real]`, and it has the empty effect row. It returns `D.Err(InvalidParameters)` unless the timer, the three stages and the activation each have at least one step, the four mean durations are positive, the intercept, the span, $R$ and $M$ are positive, the inhibition, the length exponent and the target power are nonnegative, the spread of the landing law has a positive intercept and a nonnegative slope, and every real parameter is finite.
+`history_score` validates its arguments and returns the weight of `swift_likelihood`, which it reads with the `weigh` handler of `std.weights`. Its result is a `D.Result[HistoryProblem, Real]`, and it has the empty effect row. It returns `D.Err(InvalidParameters)` unless the timer, the three stages and the activation each have at least one step, the four mean durations are positive, the intercept, the span, $R$ and $M$ are positive, the inhibition, the length exponent and the target power are nonnegative, the spread of the landing law has a positive intercept and a nonnegative slope, and every real parameter is finite.
 
-It then returns `D.Err(InvalidHistory)` in four cases: the extent `Timer` differs from the value `p.timer_steps`, a transition names no counter, the transitions do not end exactly `Saccade` saccades, or a wait, a landing position or the gaze is not finite or a wait is negative, where the waits include the final one. A history in which a paused labile stage ends is valid and impossible, and its score is `D.Ok` of $-\infty$. `swift_history` and `chain` validate nothing.
+It then returns `D.Err(InvalidHistory)` in four cases: the extent `Timer` differs from the value `p.timer_steps`, a transition names no counter, the transitions do not end exactly `Saccade` saccades, or a wait, a landing position or the gaze is not finite or a wait is negative, where the waits include the final one. A history in which a paused labile stage ends is valid and impossible, and its score is `D.Ok` of $-\infty$. `swift_likelihood` and `chain` validate nothing.
 
 The numbers of counters and of states are stated in the types, and no check of them is made when the score runs. The type checker establishes that the chain has `nat_mul(2, nat_mul(Timer, Word))` states, and it refuses a caller that takes the result of `chain` at any other number. `checks/test_static_extents.py` shows this for two words and one timer step, where a caller at four states checks and callers at six and at two states are refused. Only the comparison of `Timer` with `p.timer_steps`, which relates an extent to a value, is made at run time.
 
-The block below defines the records and families of the model, `counter_rates`, the private transition rules and segment runs, `chain`, the programs, and `history_score`.
+The block below defines the counters at the start of a history and after a landing, the families `Starts`, `Runs`, `Stage`, `Rows` and `Chain`, the record `Hidden`, `landing_labile`, `chain`, the programs `saccade_step`, `saccades` and `swift_likelihood`, the family `HistoryProblem`, and `history_score`.
 
 ```qvr
 #! The counters before any transition: the timer at zero, no stage running,
@@ -416,8 +418,7 @@ define history_checked[Word : Nat, Letter : Nat, Step : Nat, Saccade : Nat, Time
         return D.Ok(weight_value(run[1]))
 ```
 
-
-### Tests of the likelihood
+## Tests of the likelihood
 
 The tests share two one-letter words centered at 0 and 6, both of log frequency 0, so that both ceilings are 50. In `fixture_params` the timer, each stage and the activation have one step. The means are 250, 100, 50 and 20, and the remaining parameters are $h = 0.6$, $\alpha = 50$, $\beta = 0.75$, a span of 8, $\eta = 0.5$, $\gamma = 1$, $R = 0.9$ and $M = 1.5$, with a landing shift of $0.5 - 0.25d$ and a landing spread of $1 + 0.5d$ at launch distance $d$. Every likelihood below is compared to within $10^{-12}$.
 

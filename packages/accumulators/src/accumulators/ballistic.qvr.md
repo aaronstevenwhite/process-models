@@ -9,7 +9,7 @@ Three properties of the law complicate its evaluation: (i) it is defective, sinc
 
 ## The passage law
 
-In the linear ballistic accumulator (LBA) of [Brown and Heathcote (2008, pp. 158-159)](https://doi.org/10.1016/j.cogpsych.2007.12.002), an accumulator starts at a point $k$ drawn uniformly from $[0, A]$ and rises at a constant rate $d$ drawn from $\mathcal{N}(v, s^2)$, so that it reaches the threshold $b \geq A$ at time
+In the linear ballistic accumulator (LBA) of [Brown and Heathcote (2008, pp. 158–159)](https://doi.org/10.1016/j.cogpsych.2007.12.002), an accumulator starts at a point $k$ drawn uniformly from $[0, A]$ and rises at a constant rate $d$ drawn from $\mathcal{N}(v, s^2)$, so that it reaches the threshold $b \geq A$ at time
 
 $$T = \frac{b - k}{d} \quad\text{if } d > 0.$$
 

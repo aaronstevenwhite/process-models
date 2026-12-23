@@ -1,17 +1,17 @@
 ---
 title: "The SWIFT model"
-description: "Combines target selection, landing densities, processing rates, and jump scores into the SWIFT likelihood of a fully observed history, with the unobserved saccade targets summed out."
+description: "Checks the parts of the SWIFT model that the package provides, namely target selection, landing densities, processing rates and jump scores, against values computed by hand."
 ---
 
-The likelihood of a recording of eye movements under SWIFT is an average over the events inside the model that the recording does not show, and each term of that average is the likelihood of a history in which every event is observed. This example computes the likelihood of such a history. It combines the parts of the model that the package provides, and it checks each part, and the likelihood itself, against values computed by hand or by independent code.
+A likelihood for a model of eye-movement control such as SWIFT is assembled from several quantities, each with a formula of its own: the probability that a word is the target of a saccade, the density of the landing position, the rates at which words are processed and at which the saccade timer runs, and the density of a sequence of timed events. An error in one of these formulas changes the likelihood without making any computation fail, and so each of them needs a check of its own before they are combined. This example evaluates the parts of SWIFT that the package provides at inputs whose values can be computed by hand.
 
 SWIFT ([Engbert et al., 2005](https://doi.org/10.1037/0033-295X.112.4.777); [Seelig et al., 2020, §2](https://doi.org/10.1016/j.jmp.2019.102313)) holds that readers process several words in parallel, that a timer largely independent of processing triggers saccades, and that the activations of the words determine the targets. We follow the formulation of [Seelig et al. (2020, §2)](https://doi.org/10.1016/j.jmp.2019.102313), in which the state of the model is a vector of counters: one each for the timer, the two stages of saccade programming and the execution of the saccade, and one for the processing of each word. The section, equation and table numbers that we cite are those of the preprint of that paper ([arXiv:1901.11110v3](https://arxiv.org/abs/1901.11110v3)).
 
 A transition changes one counter by one step, and between transitions each counter has a fixed rate. If the whole history of transitions were observed, its likelihood would thus be the [score of a path](../jumps.qvr.md#a-path), with rates from [`reading.activation`](../activation.qvr.md) and landing positions from [`reading.targeting`](../targeting.qvr.md).
 
-A recording of eye movements shows only the fixations, and so the likelihood of a scanpath must average over the histories that could have produced it. [Seelig et al. (2020, §3)](https://doi.org/10.1016/j.jmp.2019.102313) approximate this average by evaluating the probability of each fixation position on one simulated realization of the activations and by estimating the density of each fixation duration from simulated durations. The example covers only the likelihood given the history.
+A recording of eye movements shows only the fixations, and so the likelihood of a scanpath must average over the histories that could have produced it. [Seelig et al. (2020, §3)](https://doi.org/10.1016/j.jmp.2019.102313) approximate this average by evaluating the probability of each fixation position on one simulated realization of the activations and by estimating the density of each fixation duration from simulated durations. The SWIFT example covers only the likelihood given the history, and it has three pages. This page checks the parts, [The SWIFT counters](swift_counters.qvr.md) states the counters and their rates, and [The SWIFT likelihood of a history](swift_likelihood.qvr.md) computes the likelihood with the unobserved targets of the saccades summed out.
 
-The imports below bring in the three modules of the package that the example checks, the race score of `chronometry`, the list type that the race score takes, and the modules of `std` that provide infinities and the `weigh` handler.
+The imports below bring in the three modules of the package that the tests evaluate, the race score of `chronometry`, and `std.data`, which provides the list type that the race score takes and the `Result` type that the scores return.
 
 ```qvr
 import chronometry.races as R
@@ -79,7 +79,7 @@ test "foveal inhibition slows the timer rate" [numbers=float64] =
 
 ## The score of a path
 
-The last test of this part scores a path of two events and a final interval. Let the first event occur after $0.5$ units at rate 2 out of a total of 5, and the second after $0.25$ units at rate 4 out of a total of 4. Nothing then happens for 2 units at total rate 1. The log density is
+The last test scores a path of two events and a final interval. Let the first event occur after $0.5$ units at rate 2 out of a total of 5, and the second after $0.25$ units at rate 4 out of a total of 4. Nothing then happens for 2 units at total rate 1. The log density is
 
 $$(\log 2 - 2.5) + (\log 4 - 1) - 2 = \log 8 - 5.5.$$
 

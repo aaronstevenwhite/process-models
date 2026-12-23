@@ -11,7 +11,7 @@ This module defines the state of the model and the update that the end of each p
 
 Following [Reichle et al. (2009, pp. 6–7)](https://doi.org/10.3758/PBR.16.1.1), integration of a word can fail in two ways: it may end in failure, with a probability given for the word, or the next word may complete $L_2$ before the integration is finished. In both cases, attention and the eyes are directed back to the word with probability `return_to_source`, and otherwise to the word before it. In this module, a failure on the first word of the line always returns to that word.
 
-Any saccade program in $M_1$ is replaced by the program for the regression, but a program that has reached $M_2$ is still executed ([Reichle et al., 2009, pp. 4, 7-8](https://doi.org/10.3758/PBR.16.1.1)).
+Any saccade program in $M_1$ is replaced by the program for the regression, but a program that has reached $M_2$ is still executed ([Reichle et al., 2009, pp. 4, 7–8](https://doi.org/10.3758/PBR.16.1.1)).
 
 ## Simulation choices
 

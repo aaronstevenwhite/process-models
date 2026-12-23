@@ -49,7 +49,7 @@ The client chooses the unit of time, which latencies, delays, and deadlines must
 
 ## Checks
 
-Run `qvr ci source --member accumulators` at the workspace root to stage the Time Series dependencies and check this package. With a lockfile in this package directory, `qvr test --no-cache src` runs the tests of the module and of the example, and `python -m pytest -q checks` recomputes the reference values that those tests pin.
+Run `qvr ci source --member accumulators` at the workspace root to stage the Time Series dependencies and check this package. With a lockfile in this package directory, `qvr test --no-cache src` runs the tests of the modules and of the example, and `python -m pytest -q checks` recomputes the reference values that those tests pin.
 
 The tests run in float64. They compare the ballistic density, cumulative probability, and race scores with pinned values to within $10^{-12}$, for two identical clocks and for two distinct ones, and they compare a biased diffusion with drift with pinned log densities at both boundaries.
 
