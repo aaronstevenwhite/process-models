@@ -286,7 +286,7 @@ define final_counters[Word : Nat, Event : Nat, Step : Nat](start : Counters[Word
 
 define path_weight[Event : Nat, Step : Nat](
     rates : Real[Fin Step, Fin Event], waits : Real[Fin Step], events : Int[Fin Step], terminal : Real[Fin Event], final_wait : Real,
-) : Real * LogWeight !{} =
+) : Int * LogWeight !{} =
     handle score with weights.weigh in
         J.jump_path[Event, Step](rates, waits, events, terminal, final_wait)
 
@@ -543,6 +543,8 @@ export define chain[Word : Nat, Letter : Nat, Step : Nat, Saccade : Nat, Timer :
     let zeros = for z : Fin nat_mul(2, nat_mul(Timer, Word)). 0.0
     return {scores = map(per_saccade, r -> r.scores), launches = map(per_saccade, r -> r.launches), logits = map(per_saccade, r -> r.logits), tails = for k : Fin Saccade. select(last[k], tail_rows.scores, zeros), centers = map(codes, h -> line.centers[h.target]), unlanded = select(length(landings) == 0, tail_rows.scores[0], 0.0)}
 
+#! The one-point object: a program into it has one value, and what it
+#! says of a history is the weight it puts on it.
 object History : FinSet 1
 
 #! One saccade of the chain, at position `k`: the segment that ends the
@@ -571,8 +573,8 @@ program saccades[Saccade : Nat, State : Nat](
     tails : Real[Fin Saccade, Fin State], centers : Real[Fin State], laws : (T.LinearLanding)[Fin State],
 ) : Saccade -> History
     let path <- apply saccade_chain [scores, logits, launches, tails, centers, laws, start]
-    let total = sum(start)
-    return total
+    let point = 0
+    return point
 
 #! SWIFT's likelihood of a fully observed history (Seelig et al., 2020,
 #! Section 3): the transitions and the final interval are a path of the
@@ -581,6 +583,8 @@ program saccades[Saccade : Nat, State : Nat](
 #! by saccade: what a target decides beyond its landing is whether the
 #! landing resets the timer, so the timer step and labile stage at each
 #! landing, with the target, are the state of a chain over the saccades.
+#! The program maps into the one-point object `History`: its one value
+#! carries nothing, and its weight is the likelihood of the history.
 export program swift_history[Word : Nat, Letter : Nat, Step : Nat, Saccade : Nat, Timer : Nat](
     p : SwiftParams, line : Line[Word, Letter], gaze : Real, transitions : Transition[Fin Step], final_wait : Real, landings : Real[Fin Saccade],
 ) : History -> History
@@ -595,7 +599,8 @@ export program swift_history[Word : Nat, Letter : Nat, Step : Nat, Saccade : Nat
     let laws = for z : Fin nat_mul(2, nat_mul(Timer, Word)). p.landing
     let path <- saccades[Saccade, nat_mul(2, nat_mul(Timer, Word)), Saccade](order, start, scores, launches, logits, tails, centers, laws, landings)
     score unlanded = c.unlanded
-    return final_wait
+    let point = 0
+    return point
 
 #! Why a history cannot be scored.
 export family HistoryProblem : Type
@@ -615,7 +620,7 @@ define valid_parameters(p : SwiftParams) : Bool !{} =
 
 define history_weight[Word : Nat, Letter : Nat, Step : Nat, Saccade : Nat, Timer : Nat](
     p : SwiftParams, line : Line[Word, Letter], gaze : Real, transitions : Transition[Fin Step], final_wait : Real, landings : Real[Fin Saccade],
-) : Real * LogWeight !{} =
+) : Int * LogWeight !{} =
     handle score with weights.weigh in
         swift_history[Word, Letter, Step, Saccade, Timer](p, line, gaze, transitions, final_wait, landings)
 

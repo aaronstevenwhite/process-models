@@ -180,6 +180,8 @@ export program jump_steps[Event : Nat, Step : Nat](
 #! The final interval ends without an event, so its wait is right-censored.
 #! A clock of total rate R outlasts w exactly when a clock of unit rate
 #! outlasts R w, so the wait is observed on that scale, where R may be zero.
+#! The program maps into the one-point object `Interval`: its one value
+#! carries nothing, and its weight is the likelihood of the path.
 export program jump_path[Event : Nat, Step : Nat](
     rates : Real[Fin Step, Fin Event], waits : Real[Fin Step], events : Int[Fin Step],
     terminal_rates : Real[Fin Event], final_wait : Real,
@@ -188,7 +190,8 @@ export program jump_path[Event : Nat, Step : Nat](
     let terminal_total = sum(terminal_rates)
     let exposure = terminal_total * final_wait
     observe exposure <- Exponential(rate=1.0) [cens=1]
-    return final_wait
+    let point = 0
+    return point
 
 define steps_weight[Event : Nat, Step : Nat](
     rates : Real[Fin Step, Fin Event], waits : Real[Fin Step], events : Int[Fin Step],
@@ -199,7 +202,7 @@ define steps_weight[Event : Nat, Step : Nat](
 define path_weight[Event : Nat, Step : Nat](
     rates : Real[Fin Step, Fin Event], waits : Real[Fin Step], events : Int[Fin Step],
     terminal_rates : Real[Fin Event], final_wait : Real,
-) : Real * LogWeight !{} =
+) : Int * LogWeight !{} =
     handle score with weights.weigh in
         jump_path[Event, Step](rates, waits, events, terminal_rates, final_wait)
 ```

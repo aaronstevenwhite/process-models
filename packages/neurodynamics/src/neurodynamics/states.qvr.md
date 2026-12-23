@@ -28,7 +28,9 @@ import std.data as D
 import std.math as M
 import std.weights as weights
 
-object Recording : Real 1
+#! The one-point object: a program into it has one value, and what it
+#! says of a recording is the weight it puts on it.
+object Recording : FinSet 1
 
 #! Why a recording is refused. `InvalidInitial`: an entry of `initial` is
 #! negative or not a finite number, or the entries total zero.
@@ -60,16 +62,19 @@ program likelihood_step[Time : Nat, S : Nat](t, z_prev) : Time * S -> S
 
 define likelihood_chain = scan(likelihood_step, init=start)
 
+#! A program into the one-point object `Recording`: the chain draws the
+#! state at each time and sums it out, so the program's one value carries
+#! nothing and its weight is the likelihood of the recording.
 program likelihood_switching[S : Nat, Time : Nat](
     start : Real[Fin S], moves : Real[Fin Time, Fin S, Fin S], likelihoods : Real[Fin Time, Fin S],
 ) : Time -> Recording
     let path <- apply likelihood_chain [moves, likelihoods, start]
-    let total = sum(start)
-    return total
+    let point = 0
+    return point
 
 define moved_weight[S : Nat, Time : Nat](
     start : Real[Fin S], moves : Real[Fin Time, Fin S, Fin S], likelihoods : Real[Fin Time, Fin S],
-) : Real * LogWeight !{} =
+) : Int * LogWeight !{} =
     let order = for t : Fin Time. int(t)
     handle score with weights.weigh in
         likelihood_switching[S, Time, Time](order, start, moves, likelihoods)
@@ -337,7 +342,9 @@ property "scaling preserves the sum over the four paths" [numbers=float64] foral
 #! `start` and each row of `transition` and of `emission` are weights, each
 #! normalized to a distribution by its total. The program does not check
 #! them: `switching_log_likelihood` refuses weights that are no weighting
-#! before it runs the program.
+#! before it runs the program. `switching` is a program into the one-point
+#! object `Recording`: its one value carries nothing, and its weight is the
+#! probability of the symbols.
 program switch_step[Time : Nat, S : Nat](t, z_prev) : Time * S -> S
     let symbol = symbols[t]
     marginalize z : S <- Categorical(probs=transition[z_prev])
@@ -350,8 +357,8 @@ export program switching[S : Nat, K : Nat, Time : Nat](
     symbols : Int[Fin Time], start : Real[Fin S], transition : Real[Fin S, Fin S], emission : Real[Fin S, Fin K],
 ) : Time -> Recording
     let path <- apply switching_chain [symbols, transition, emission, start]
-    let total = sum(start)
-    return total
+    let point = 0
+    return point
 
 #! The first time whose symbol is not one of `0, ..., K - 1`, with that
 #! symbol. The symbols are `Int`s, and every integer is one; this function
@@ -397,7 +404,7 @@ define switching_refusal[S : Nat, K : Nat, Time : Nat](
 
 define switching_weight[S : Nat, K : Nat, Time : Nat](
     symbols : Int[Fin Time], start : Real[Fin S], transition : Real[Fin S, Fin S], emission : Real[Fin S, Fin K],
-) : Real * LogWeight !{} =
+) : Int * LogWeight !{} =
     let order = for t : Fin Time. int(t)
     handle score with weights.weigh in
         switching[S, K, Time, Time](order, symbols, start, transition, emission)
@@ -482,7 +489,7 @@ test "the likelihood chain at three states matches the enumeration and the forwa
 #! state: enumerating the 27 paths gives the evidence 0.11407872499999998,
 #! and the forward recursion over the emission columns of the symbols, from
 #! the distribution after the first transition, gives the same.
-define symbols_weight[K : Nat](symbols : Int[Fin 3], emission : Real[Fin 3, Fin K]) : Real * LogWeight !{} =
+define symbols_weight[K : Nat](symbols : Int[Fin 3], emission : Real[Fin 3, Fin K]) : Int * LogWeight !{} =
     let start = [0.2, 0.3, 0.5]
     let transition = [[0.6, 0.3, 0.1], [0.2, 0.5, 0.3], [0.25, 0.25, 0.5]]
     let order = for t : Fin 3. int(t)
