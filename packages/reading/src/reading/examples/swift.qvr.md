@@ -107,11 +107,13 @@ test "a complete jump path includes the terminal survival factor" [numbers=float
 #! of activation steps; the intercept and frequency slope of the ceilings;
 #! the half-width of the processing span; the length exponent; the target
 #! power; the refixation factor R; and the landing law. The restricted
-#! model has no global decay. The mislocated-fixation factor M is left out,
-#! because which fixations are mislocated is not settled by the source:
-#! Section 3.1 calls a fixation mislocated when it lands on a word other
-#! than the selected target, and Section 2.5 draws it with probability
-#! 0.9 (2 delta / L)^4 in the fixation error delta and the word length L.
+#! model has no global decay. The mislocated-fixation factor M is left out.
+#! Under the likelihood's definition (Section 3.1), a fixation is
+#! mislocated when it lands on a word other than the selected target, and
+#! it then resets the timer (Section 3, case 3). The flag of one landing
+#! thus changes which later timer step completes, so the exact likelihood
+#! sums the targets out by a forward chain over the saccades whose state is
+#! the timer step at each landing, which the compiler cannot yet state.
 export record SwiftParams {timer_steps : Int, timer_mean : Real, inhibition : Real, labile_steps : Int, labile_mean : Real, nonlabile_steps : Int, nonlabile_mean : Real, execution_steps : Int, execution_mean : Real, activation_steps : Int, intercept : Real, slope : Real, span : Real, length_exponent : Real, power : Real, refixation : Real, landing : T.LinearLanding}
 
 #! A line of text: each word's letter positions, padded to a common length
