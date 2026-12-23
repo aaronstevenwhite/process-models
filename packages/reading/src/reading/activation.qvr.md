@@ -42,8 +42,6 @@ None of the four functions has an effect, and none checks its arguments. The fir
 
 The block below defines the four functions and the two tests, together with the private `letter_rates`, which applies `character_rate` to the letters of one word and which `word_rates` applies in turn to every word.
 
-The block below defines the four functions and the test, together with the private `letter_rates`, which applies `character_rate` to the letters of one word and which `word_rates` applies in turn to every word.
-
 ```qvr
 export define character_rate(
     eccentricity : Real, left : Real, right : Real,

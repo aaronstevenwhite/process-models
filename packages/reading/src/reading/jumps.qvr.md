@@ -27,13 +27,17 @@ $$\log p = \sum_i \Big(\log r^{(i)}_{j_i} - u_i R^{(i)}\Big) - u^{*} R^{*}.$$
 
 The final term is needed whenever observation ends at a fixed time, since the absence of further events is also informative.
 
-The module states this likelihood as two programs. `jump_steps[Event, Step]` takes the rates of every step as a matrix with the waits and the events as vectors, and it observes each wait from an exponential distribution at the total rate of its step and each event from a categorical distribution with probabilities proportional to the rates. `jump_path` runs `jump_steps` and then observes the final interval as right-censored. Since a clock of total rate $R^{*}$ outlasts $u^{*}$ exactly when a unit-rate clock outlasts $R^{*} u^{*}$, the program observes that product under a unit-rate exponential, which allows $R^{*}$ to be zero.
+The module states this likelihood as two programs. `jump_steps[Event, Step]` takes the rates of every step as a matrix with the waits and the events as vectors, and it observes each wait from an exponential distribution at the total rate of its step and each event from a categorical distribution with probabilities proportional to the rates. `jump_path[Event, Step]` runs `jump_steps` and then observes the final interval as right-censored. Since a clock of total rate $R^{*}$ outlasts $u^{*}$ exactly when a unit-rate clock outlasts $R^{*} u^{*}$, the program observes that product under a unit-rate exponential, which allows $R^{*}$ to be zero.
+
+`jump_path` is a program into the one-point object `Interval`. It returns the point of that object, which carries no information, and its meaning is the weight that it puts on the path, that is, the likelihood above. `jump_steps` returns the waits that it was given, and its weight is the sum over the steps in that likelihood.
 
 `path_score[Event, Step]` computes the same quantity from a tensor of steps, each a `PathStep` that holds the rates in force and the observed jump. It validates the path and returns the weight of `jump_path`, which it reads with the `weigh` handler of `std.weights`. `jump_score` and `wait_score` are likewise the weights of `jump_steps` at one step and of `jump_path` at no steps. The caller provides the rates of every step, which usually depend on the events so far, and `path_score` takes them as given.
 
 `path_score` reports the first of the following that applies: the problem of the first step along the path that has one, `InvalidRates` for the rates of the final interval, and `InvalidJump` for a final wait that is negative or not finite. With no steps, only the final interval is scored, and a step whose event has rate zero makes the whole path impossible, with a score of $-\infty$. `jump_steps` and `jump_path` validate nothing.
 
 [`chronometry.races`](https://github.com/quivers-dev/timeseries/blob/main/packages/chronometry/src/chronometry/races.qvr.md) scores a race among processes with other distributions of finishing times.
+
+The first block below defines the validation, the three scores and `jump_from`. The second defines the three programs, together with the private `steps_weight` and `path_weight`, which run `jump_steps` and `jump_path` under the handler.
 
 ```qvr
 import std.weights as weights

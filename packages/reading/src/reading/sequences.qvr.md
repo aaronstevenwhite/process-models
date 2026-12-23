@@ -40,6 +40,8 @@ import chronometry.laws as Latency
 import observation as O
 import std.data as D
 
+#! The one-point object: a program into it has one value, and what it
+#! says of a fixation is the weight it puts on it.
 object Fixation : FinSet 1
 
 #! The fixation as a program over any law of durations: the location is
@@ -52,12 +54,14 @@ export program fixation[Location : Nat](
 ) : Fixation -> Fixation
     observe selected <- Categorical(logits=logits)
     observe duration <- law [cens=status, cens_upper=upper]
-    return duration
+    let point = 0
+    return point
 
 #! A fixation whose duration was not recorded: only its location is observed.
 export program placement[Location : Nat](logits : Real[Fin Location], selected : Int) : Fixation -> Fixation
     observe selected <- Categorical(logits=logits)
-    return selected
+    let point = 0
+    return point
 
 #! The score of one fixation under the law `L` with `parameters`. The
 #! refusals are chronometry's: those of `E.score` for the duration, then
@@ -108,7 +112,7 @@ export define recorded(duration : C.Duration) : D.Option[Recorded] !{} =
 
 define weighed[Location : Nat](
     law : Sampleable[Real], logits : Real[Fin Location], selected : Int, event : Recorded,
-) : Real * LogWeight !{} =
+) : Int * LogWeight !{} =
     handle score with weights.weigh in
         fixation[Location](law, logits, selected, event.time, event.status, event.upper)
 

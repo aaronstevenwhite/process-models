@@ -36,7 +36,7 @@ The simulator takes the words of one line in reading order as a tensor of `Word`
 
 Each word also has three fields for integration: its mean duration (`integration_mean`), the probability that it ends in failure (`rapid_failure`), and the probability that a regression after a failure is aimed at the word itself and not at the word before it (`return_to_source`). [Reichle et al. (2009, pp. 6, 9–10)](https://doi.org/10.3758/PBR.16.1.1) use a mean of 25 ms and allow no failure when they simulate reading without any particular difficulty, and they set the two probabilities separately for each simulation of a difficulty.
 
-The fixtures on this page use 25 ms, zero, and one for the three fields. `fixture_word`, which the next two pages also use, builds a one-letter word with a mean of 25 ms and a return probability of one, and it takes the probability of failure as an argument.
+The tests on this page build their words inline with 25 ms, zero, and one for the three fields. The tests of the next two pages take their words from `fixture_word` of [the fixtures](ez_reader_fixtures.qvr.md), which builds a one-letter word with a mean of 25 ms and a return probability of one and takes the probability of failure as an argument.
 
 `default_params` gives the values that [Reichle et al. (2009, pp. 3–9)](https://doi.org/10.3758/PBR.16.1.1) report for version 10. The lexical parameters are $\alpha_1 = 98$, $\alpha_2 = 2$, $\alpha_3 = 27$, $\varepsilon = 1.15$ (`acuity`), and $\Delta = 0.25$. The mean durations are 50 ms for the shift of attention, 125 ms for $M_1$, and 25 ms for $M_2$, and the fixed durations are 50 ms for the delay between the eye and the brain (`visual_delay`), 25 ms for a saccade in flight, and 30 ms added to the program of a regression.
 
@@ -123,13 +123,17 @@ export define nearest[Count : Nat, Letter : Nat](words : (Word[Letter])[Fin Coun
 
 ## Examples
 
-The first and last tests below evaluate the definitions at the default parameters, with every draw replaced by its mean. For a one-letter word at the gaze with $\log f = 0$ and $p = 0$, $L_1$ takes 98 ms and $L_2$ takes 24.5 ms, and two characters away $L_1$ takes $98 \times 1.15^2 = 129.605$ ms. In a three-letter word with letters at 0 and 2 and a padded letter at 500, the mean distance is one character, and so $L_1$ takes $98 \times 1.15$ ms whatever the padded position is. A gaze halfway between two centers belongs to the first word.
+The first and last tests below evaluate the definitions at the default parameters, with every draw replaced by its mean. For a one-letter word at the gaze with $\log f = 0$ and $p = 0$, $L_1$ takes 98 ms and $L_2$ takes 24.5 ms, and two characters away $L_1$ takes $98 \times 1.15^2 = 129.605$ ms. The first test also pins the shape of the gamma distribution, $1/0.22^2$, at $20.66115702479339$ to within $10^{-12}$.
+
+In a three-letter word with letters at 0 and 2 and a padded letter at 500, the mean distance is one character, and so $L_1$ takes $98 \times 1.15$ ms whatever the padded position is. A gaze halfway between two centers belongs to the first word.
 
 A saccade of the preferred length with no random error lands at the center of its target, and in that case both error terms are zero. The second test thus uses saccades of four characters, shorter than the preferred length, with a launch fixation of $e^{4.3}$ ms and a unit draw for the random error. A progressive saccade from 0 to 4 lands at $8.1$ and a regressive one from 4 to 0 at $-1.9$, each beyond its target in the direction of movement.
 
 The property compares `landing` and `Landing.law` with a location and a spread computed by hand. After a fixation of $e^{4.3}$ ms, the systematic error of a saccade of length $\ell$ is $7 - \ell$ in the direction of movement, and so a saccade aimed at a word centered at 4 lands about 7 with spread 1.1 from a launch at 0, about 9 with spread 0.8 from 2, and about 1 with spread 1.1 from 8. For each of these three launches and for the draws $z = -1.5$, $0$ and $1$, `landing` must return the location plus the spread times $z$, and the log density of the law at that position must be the log of the standard normal density at $z$ less the log of the spread, each to within $10^{-12}$.
 
-The third test checks `Saccades.landing_score` for a saccade launched from 0 that lands at 8.1. With the word centered at 4 as the only candidate, the log density is $-1.5142487130089977$. With that word at weight $1/4$ and a word centered at 11 at weight $3/4$, whose systematic error is $-4$ and whose spread is 2.15, the log density of the mixture is $-1.7311162986648847$. Both values were computed by hand from the normal density, and the test requires them to within $10^{-12}$.
+The third test checks `Saccades.landing_score` for a saccade launched from 0 that lands at 8.1. With the word centered at 4 as the only candidate, the log density is $-1.5142487130089977$. With that word at weight $1/4$ and a word centered at 11 at weight $3/4$, whose systematic error is $-4$ and whose spread is 2.15, the log density of the mixture is $-1.7311162986648847$. The test requires both values to within $10^{-12}$.
+
+`checks/test_reference_values.py` recomputes them from the normal density with the Python standard library, and it recomputes the shape of the gamma distribution as well.
 
 ```qvr
 define lexical_fixture() : Bool !{} =

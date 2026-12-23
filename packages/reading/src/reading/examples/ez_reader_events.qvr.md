@@ -1,6 +1,6 @@
 ---
 title: "Events of the E-Z Reader model"
-description: "The timers, integration failures, regressions, and saccades of E-Z Reader 10 as events that each update one state, checked on hand-built states with fixed draws."
+description: "The timers, integration failures, regressions, and saccades of E-Z Reader 10 as events that each update one state or refuse a timer that names no word, checked on hand-built states with fixed draws."
 ---
 
 A simulation of [E-Z Reader](ez_reader.qvr.md) must say what follows when each of the model's concurrent processes ends. The model runs several processes at once: the two lexical stages of the attended word (the familiarity check $L_1$ and lexical access $L_2$), the integration of the word before it, the labile stage $M_1$ and the nonlabile stage $M_2$ of a saccade program, and a saccade in flight. Each process ends at a time that is fixed when it begins, in most cases by a draw from a gamma distribution.
@@ -9,9 +9,9 @@ This module defines the state of the model and the update that the end of each p
 
 ## Integration failure and regressions
 
-Following Reichle et al. (2009), integration of a word can fail in two ways: it may end in failure, with a probability given for the word, or the next word may complete $L_2$ before the integration is finished. In both cases, attention and the eyes are directed back to the word with probability `return_to_source`, and otherwise to the word before it. A failure on the first word of the line always returns to that word.
+Following [Reichle et al. (2009, pp. 6–7)](https://doi.org/10.3758/PBR.16.1.1), integration of a word can fail in two ways: it may end in failure, with a probability given for the word, or the next word may complete $L_2$ before the integration is finished. In both cases, attention and the eyes are directed back to the word with probability `return_to_source`, and otherwise to the word before it. In this module, a failure on the first word of the line always returns to that word.
 
-Any saccade program in $M_1$ is replaced by the program for the regression, but a program that has reached $M_2$ is still executed. A program whose target lies before the fixated word takes longer by the fixed `regression_delay`, while a program started by a failure on the fixated word itself takes the usual time.
+Any saccade program in $M_1$ is replaced by the program for the regression, but a program that has reached $M_2$ is still executed ([Reichle et al., 2009, pp. 4, 7-8](https://doi.org/10.3758/PBR.16.1.1)).
 
 ## Simulation choices
 
@@ -21,23 +21,38 @@ The published description does not fix every detail that a simulator needs, and 
 - A landing position belongs to the word with the nearest center.
 - A program that completes $M_1$ waits if another saccade is in $M_2$ or in flight.
 - If several events are due at the same time, the launch of a saccade comes first, followed by a landing, the arrival of a fixation's input at the brain, the end of $M_1$, the end of integration, and the end of a lexical stage.
-- Integration can end in failure only for a word beyond the last word whose integration has already failed, whereas Reichle et al. (2009) make the probability of a failure on the second pass very small. On rereading, integration can still be overtaken by recognition of the next word.
+- Integration can end in failure only for a word beyond the last word whose integration has already failed, whereas [Reichle et al. (2009, p. 7)](https://doi.org/10.3758/PBR.16.1.1) make the probability of a failure on the second pass very small. On rereading, integration can still be overtaken by recognition of the next word.
+- A program whose target lies before the fixated word takes longer by the fixed `regression_delay`, while a program started by a failure on the fixated word itself takes the usual time.
 - The duration $D$ of the fixation from which a saccade is launched is at least one millisecond in the equation for the landing error.
-- The delay between the eye and the brain applies to the input of every fixation, following the description of the stage $V$ by Reichle et al. (2009). When $L_1$ begins, $\bar d$ is thus measured from the gaze of the latest fixation whose input has reached the brain, that is, from the position of the eyes one delay earlier.
+- The delay between the eye and the brain applies to the input of every fixation. We take this from the description of the stage $V$ by [Reichle et al. (2009, p. 3)](https://doi.org/10.3758/PBR.16.1.1), the stage in which the visual features of the page are propagated from the retina to the brain. When $L_1$ begins, $\bar d$ is thus measured from the gaze of the latest fixation whose input has reached the brain, that is, from the position of the eyes one delay earlier.
 
 The simulation ends when the last word has been integrated.
 
 ## The state
 
-The state holds the current time, the gaze and the word it falls on, the gaze that has reached the brain (`seen`), the fixations whose input is still in transit (`sights`, each a `Sight` with its gaze and its time of arrival), the onset of the current fixation, the lexical phase of the attended word, one timer for each process, among them `labile` for $M_1$ and `committed` for $M_2$, and the saccade in flight. A `Timer` gives its word and its deadline. A timer that is not running is `D.None`, for which `due` returns an infinite deadline, and so it is never the first to end. `repairing_through` is the largest index of a word whose integration has failed, and integration of that word or an earlier one cannot end in failure again.
+The state holds the current time, the gaze and the word it falls on, the onset of the current fixation, the lexical phase of the attended word, one timer for each process, among them `labile` for $M_1$ and `committed` for $M_2$, and the saccade in flight. It also holds the gaze that has reached the brain (`seen`) and the fixations whose input is still in transit (`sights`). Each landing appends a `Sight` with its gaze and its time of arrival, one `visual_delay` after the landing, and the arrival of a sight is an event that sets `seen`.
+
+A `Timer` gives its word, as a position in the tensor of words, and its deadline. The timer of a process is a `D.Option[Timer]`: `timer(word, deadline)` returns a running timer and `idle()` returns `D.None`, the timer of a process that is not running. `running` says which of the two a timer is, and `due` returns the deadline of a running timer and $+\infty$ for an idle one, so that an idle timer is never the first to end.
+
+`repairing_through` is a `D.Option[Int]`. It is `D.None` until an integration fails, and afterwards it holds the largest position of a word whose integration has failed. Integration of that word or an earlier one cannot end in failure again.
 
 The `Phase` of the attended word says which lexical timer is running: `Attention` for the shift of attention or the initial delay, `Familiarity` for $L_1$, and `Access` for $L_2$. `initial` returns the state at time zero, in which the first word is attended after the delay and every other timer is idle.
 
 Each event also records whether it ended a fixation. A launch ends the fixation in progress, and so does the integration of the last word, unless a saccade is in flight at that time, in which case the run ends without a further fixation. `emitted` marks an event that ended a fixation, and `last` holds the fixation that it ended, which `current_fixation` computes from the gaze, the onset, and the current time.
 
-`next_event` is a pure function of the state and one `Noise` packet of six random numbers. The packet has three gamma multipliers with mean one (for the lexical stages and shifts of attention, for integration, and for the two motor stages), two uniform numbers (one that decides guessing, refixation, and the target of a regression, and one that decides the failure of integration), and one standard normal number for the landing error. An event that does not need a number leaves it unused. No definition of this module has an effect, and `simulate` of [the simulation](ez_reader_simulation.qvr.md) draws the packets.
+## The next event
 
-The block below defines the records, the packet, and the events. `next_event` assumes a nonempty tensor of words that has passed the checks of [the simulation](ez_reader_simulation.qvr.md#running-the-simulation), and if the timer that is due refers to no word of the tensor, it changes only the time and resets `emitted`.
+`next_event` is a function of the state and one `Noise` packet of six random numbers, with the empty effect row. The packet has three gamma multipliers with mean one (for the lexical stages and shifts of attention, for integration, and for the two motor stages), two uniform numbers (one that decides guessing, refixation, and the target of a regression, and one that decides the failure of integration), and one standard normal number for the landing error. An event that does not need a number leaves it unused.
+
+No definition of this module has an effect. `simulate` of [the simulation](ez_reader_simulation.qvr.md) draws each of the six numbers for every event of a run, and `packed` assembles the six tensors of draws into a tensor of packets.
+
+The family `Ending` lists the six kinds of event in the order that settles a tie: `Launch`, `Land`, `Arrive`, `Commit`, `Integrate`, and `Lexical`. `next_event` computes the deadline of each kind, takes the constructor at the `argmin` of the deadlines, which is the first of several equal ones, and applies the update of that kind at its deadline. The deadline of `Commit` is infinite while a program is in $M_2$ or a saccade is in flight, and otherwise it is the deadline of $M_1$ or the current time, whichever is later, so that a program that waited enters $M_2$ when the eyes land and not at its past deadline. If no process is running, every deadline is infinite, and the event changes only the time.
+
+A timer gives its word as an `Int` position, and so the type checker does not establish that the tensor has a word at that position. `next_event` checks the position when the lexical timer, the integration timer, or `committed` comes due, and at the end of $L_2$ it also checks the integration timer of the word before. If the position `k` is negative or not less than the number of words, the event is refused: the state it returns has the time of the deadline and `refused` set to `D.Some(UnnamedWord(k))`, where `UnnamedWord` is the one constructor of `EventProblem`, and it is otherwise the state before the event with `emitted` reset. `initial` sets `refused` to `D.None`.
+
+`next_event` holds a refused state, that is, it resets `emitted` and changes nothing else, whatever the packet is. The events start a timer only for a position that they have read from the tensor, and so we expect no run from `initial` on a nonempty line to be refused, though no test or property on this page establishes that.
+
+The block below defines the records, the packet, and the events. `next_event` assumes a nonempty tensor of words that has passed the checks of [the simulation](ez_reader_simulation.qvr.md#running-the-simulation).
 
 ```qvr
 import reading.examples.ez_reader as Z
@@ -342,7 +357,7 @@ define step_event[Count : Nat, Letter : Nat](p : Z.Params, words : (Z.Word[Lette
 
 ## Examples
 
-The tests below replace the random draws with the packet `unit_draws`, in which every gamma multiplier is one, both uniform numbers are $0.5$, and the landing error is zero, or with a copy of it in which one number differs. Each test starts from a state constructed by hand and applies at most three events to words with $\log f = 0$ at the default parameters.
+The tests below replace the random draws with the packet `unit_draws` of [the fixtures](ez_reader_fixtures.qvr.md), in which every gamma multiplier is one, both uniform numbers are $0.5$, and the landing error is zero, or with a copy of it in which one number differs. Each test starts from a state constructed by hand and applies at most three events to words with $\log f = 0$ at the default parameters. The expected times follow by hand from the default means of [E-Z Reader](ez_reader.qvr.md#inputs).
 
 The first test gives the first word a failure probability of one. When its integration ends at 197.5 ms during $M_1$ of the program for the second word, the program is replaced by one for the first word that ends 125 ms later, without the delay, since the eyes are still on that word. When instead the integration ends at 290 ms and the program has been in $M_2$ since 273 ms, the nonlabile program keeps its target and its deadline of 298 ms, and a new labile program for the first word starts beside it.
 
@@ -354,13 +369,17 @@ The fourth test lands the eyes on the second word, seven characters away, at 300
 
 The fifth test sets the integration multiplier of the packet to 3. When $L_2$ of the first word ends at 172.5 ms, the integration of that word is due $3 \cdot 25$ ms later, at 247.5 ms, whereas the shift of attention to the second word, which takes the lexical multiplier of one, is due 50 ms later, at 222.5 ms.
 
-The sixth and seventh tests concern the failure of integration. In the sixth, the integration of the first word, which fails with probability one, ends at 150 ms. If `repairing_through` is empty, the failure returns attention to the first word and marks that word, and if the word is already marked, the integration succeeds and the lexical timer of the second word keeps its deadline of 400 ms. The seventh test fails the integration of each of two words with `return_to_source` at one and at zero, against the uniform number $0.5$. The second word returns attention to itself in the first case and to the first word in the second, and the first word returns attention to itself in both.
+The sixth and seventh tests concern the failure of integration. In the sixth, the integration of the first word, which fails with probability one, ends at 150 ms. If `repairing_through` is `D.None`, the failure returns attention to the first word and marks that word, and if the word is already marked, the integration succeeds and the lexical timer of the second word keeps its deadline of 400 ms.
 
-The last three tests concern the eyes. In the eighth, $M_1$ of a program for the second word is due at 250 ms, during a flight that lands on the center of that word at 280 ms. The program enters $M_2$ at 280 ms and not at its past deadline, and so $M_2$ ends 25 ms later at 305 ms.
+The seventh test fails the integration of each of two words with `return_to_source` at one and at zero, against the uniform number $0.5$. The second word returns attention to itself in the first case and to the first word in the second, and the first word returns attention to itself in both.
+
+The eighth and ninth tests concern a saccade in flight. In the eighth, $M_1$ of a program for the second word is due at 250 ms, during a flight that lands on the center of that word at 280 ms. The program enters $M_2$ at 280 ms and not at its past deadline, and so $M_2$ ends 25 ms later at 305 ms.
 
 The ninth test ends the integration of the last of two words at 200 ms. With a saccade in flight, the run is finished and no fixation is ended, and with the eyes at rest on the first word since time zero, the event ends that fixation at a duration of 200 ms.
 
-The tenth test lands a saccade at 300 ms, four characters from the center of the second word, where the probability of a refixation is $0.05 \cdot 4 = 0.2$. A uniform number of $0.199$ starts a program for the second word whose $M_1$ ends 125 ms later at 425 ms, and a uniform number of $0.201$ starts none.
+The tenth test checks the refusal on a line of two words. It brings due, at 1 ms, a lexical timer for position 2, an integration timer for position $-1$, and a `committed` timer for position 5, each in its own state. Each event returns a state at 1 ms whose `refused` holds `UnnamedWord` with that position, and a further event leaves the first of these states refused at the same time.
+
+The eleventh test lands a saccade at 300 ms, four characters from the center of the second word, where the probability of a refixation is $0.05 \cdot 4 = 0.2$. A uniform number of $0.199$ starts a program for the second word whose $M_1$ ends 125 ms later at 425 ms, and a uniform number of $0.201$ starts none. `checks/test_reference_values.py` recomputes the probability and confirms that a doubled or a halved slope would put it outside the interval between the two numbers.
 
 ```qvr
 #! Whether a timer is running for `word`, due at `deadline`.
@@ -672,3 +691,7 @@ define refixation_fixture() : Bool !{} =
 test "a landing four characters from the center refixates with probability 0.2" [numbers=float64] =
     expect refixation_fixture()
 ```
+
+## References
+
+- Reichle, E. D., Warren, T., & McConnell, K. (2009). Using E-Z Reader to model the effects of higher level language processing on eye movements during reading. *Psychonomic Bulletin & Review*, 16(1), 1–21. [doi:10.3758/PBR.16.1.1](https://doi.org/10.3758/PBR.16.1.1)

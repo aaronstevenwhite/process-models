@@ -1,9 +1,11 @@
 ---
 title: "Switching states"
-description: "Scaled forward algorithm for the log likelihood of a recording under a hidden Markov model of discrete neural states."
+description: "Log likelihood of a recording under a hidden Markov model of discrete neural states, from a table of likelihoods or from a sequence of symbols."
 ---
 
-Some models of a recording hold that neural activity moves among a small number of discrete states, each lasting for some time and producing its own pattern of measurements. Because the states are not observed, the likelihood of a recording under such a model sums over every sequence of states. This module computes that sum for a hidden Markov model with the forward algorithm, as presented by [Rabiner (1989)](https://doi.org/10.1109/5.18626).
+Some models of a recording hold that neural activity moves among a small number of discrete states, each lasting for some time and producing its own pattern of measurements. Because the states are not observed, the likelihood of a recording under such a model sums over every sequence of states. This module computes that sum for a hidden Markov model, which the forward algorithm, as presented by [Rabiner (1989)](https://doi.org/10.1109/5.18626), obtains without enumerating the sequences.
+
+The module states the model as a program whose hidden state is summed out at each time, and it exports three functions that validate their arguments and return the log likelihood. `forward_log_likelihood` and `chain_log_likelihood` take a table that holds the likelihood of each observation in each state, and `switching_log_likelihood` takes a recording of discrete symbols with an emission matrix. The module also exports the program `switching` over symbols and the family `ChainProblem`, whose constructors are the reasons for which a recording is refused.
 
 ## The scaled forward recursion
 
@@ -13,15 +15,27 @@ $$c_t = \sum_j q_t(j)\, e_t(j), \qquad q_{t+1}(j) = \sum_i \frac{q_t(i)\, e_t(i)
 
 Each $c_t$ is the probability, or density, of observation $t$ given the earlier ones, and so the log likelihood of the recording is $\sum_t \log c_t$. Dividing by $c_t$ at each step avoids forming a product over the whole recording, which may underflow when the recording is long.
 
-## The exported function
+The functions of this module take weights in place of $\pi$ and of the rows of $A$. A vector of weights has entries that are finite and not negative, with a positive total, and dividing the vector by its total gives the distribution that the recursion uses. The weights $(2, 1)$ thus stand for $\pi = (2/3, 1/3)$, and a transition row of $(2.7, 0.3)$ stands for $(0.9, 0.1)$. The likelihoods $e_t(j)$ are used as they are given and are not normalized.
 
-`forward_log_likelihood[State, Time]` takes $\pi$ as `initial`, $A$ as `transition`, and a matrix `likelihoods` whose row $t$ is the vector $e_t$, with one column per state. It returns $\sum_t \log c_t$ and has no effects. The likelihoods can come from any measurement model, since the function never inspects an observation itself.
+## The chain over a table of likelihoods
 
-The type checker establishes that the three arguments agree on the number of states and that `likelihoods` has one row per time. It does not establish that `initial` and the rows of `transition` are probability vectors or that the likelihoods are nonnegative, and the function checks none of these.
+The private program `likelihood_step` states one time of the model. At time $t$, the state moves from the previous state $i$ by a categorical draw whose weights are row $i$ of a matrix of moves for that time, and the program then scores the new state $j$ by $\log e_t(j)$. The draw is made under `marginalize`, which sums the state out, and `likelihood_chain` scans the step over the times, starting from the weights `start`. Summing the state out at each time is the recursion above, and since a categorical draw normalizes its weights, this draw is where `start` and the rows of the moves become distributions.
 
-Two boundary cases have defined results. For an empty recording, the sum is zero. If some $c_t$ is zero, the observations are impossible under the model, and the result is $-\infty$. The step returns $-\infty$ whenever $c_t$ is not positive, and so an invalid negative likelihood that makes $c_t$ negative produces $-\infty$ as well.
+`likelihood_switching` runs the chain over a recording. It is a program into `Recording`, the one-point object, and it returns the point of that object. Its value thus carries no information, and what the program says about a recording is the weight that it puts on it, which is the likelihood of the recording. The private `moved_weight` reads that weight by handling `score` with the handler `weigh` of `std.weights`.
 
-The block below defines the private step and the exported function. The `fold` carries the prediction $q_t$ and the sum of the log likelihoods of the earlier observations.
+`forward_log_likelihood[State, Time]` takes weights for $\pi$ as `initial`, weights for the rows of $A$ as `transition`, and a matrix `likelihoods` whose row $t$ is the vector $e_t$, with one column per state. It gives the chain the identity as its move at the first time and `transition` at every later time, so that the state at the first row is distributed as the normalized `initial`. It has no effect, and it returns a `D.Result[ChainProblem, Real]` that is either `D.Ok` of $\sum_t \log c_t$ or `D.Err` of the reason for which an argument was refused. The likelihoods can come from any measurement model, since the function never inspects an observation itself.
+
+The type checker establishes that the three arguments agree on the number of states and that `likelihoods` has one row per time. The function checks the values of the arguments before the chain runs, in the order of the arguments, and it reports the first that fails:
+
+- `D.Err(InvalidInitial)` if an entry of `initial` is negative, infinite, or not a number, or if the entries total zero;
+- `D.Err(InvalidTransition)` if an entry of `transition` is negative, infinite, or not a number, or if a row totals zero, whether or not the chain can reach the state of that row;
+- `D.Err(InvalidLikelihoods)` if an entry of `likelihoods` is negative, infinite, or not a number.
+
+No argument is required to sum to one. A vector of initial weights or a transition row with any other positive total is divided by that total, and the function does not report that it did so.
+
+Two boundary cases have defined results. For an empty recording, the sum is zero, and the result is `D.Ok` of zero. A likelihood of zero is valid, and if some $c_t$ is zero, the observations are impossible under the model and the result is `D.Ok` of $-\infty$.
+
+The block below defines `Recording`, `ChainProblem`, the chain, the validation, and `forward_log_likelihood`. Two constructors of `ChainProblem`, `InvalidEmission` and `InvalidSymbol`, are returned only by `switching_log_likelihood`, which the last section defines.
 
 ```qvr
 import std.data as D
@@ -144,15 +158,25 @@ export define forward_log_likelihood[State : Nat, Time : Nat](
     moved_log_likelihood[State, Time](initial, transition, moves, likelihoods)
 ```
 
-## Example
+## Examples
 
 Let the two states be equally likely at first and persist with probability $0.9$, and let the observations have likelihoods $(0.8, 0.2)$ and then $(0.2, 0.8)$. Summing over the four sequences gives
 
 $$\tfrac12\big(0.8 \cdot 0.9 \cdot 0.2 + 0.8 \cdot 0.1 \cdot 0.8 + 0.2 \cdot 0.1 \cdot 0.2 + 0.2 \cdot 0.9 \cdot 0.8\big) = 0.178.$$
 
-The block below contains three checks. The first compares the exponential of the forward result with $0.178$ to within $10^{-12}$. The second checks the two boundary cases: a recording with no observations, and a recording of three observations whose second has likelihood zero in both states.
+The block below contains nine tests and a property. The first test compares the exponential of the forward result with $0.178$ to within $10^{-12}$.
 
-The third is a property over 27 models, which enumerates the values $0$, $0.5$, and $1$ for the initial probability of the first state and for the two transition probabilities into it. For each model, it compares the forward result with the explicit sum over the four sequences to within $10^{-12}$. These models include deterministic transitions, but they all have two states and two observations with positive likelihoods, and so the property does not address the long recordings for which the scaling is needed.
+The next three tests check the refusals, one argument at a time. Each places a negative entry, an infinite entry, and an entry that is not a number in an otherwise valid argument, and it requires the constructor for that argument from `forward_log_likelihood` in all three cases and from `chain_log_likelihood` for the negative entry. The fifth test checks the order of the refusals. With all three arguments invalid the result must be `InvalidInitial`, and with a valid `initial` and the other two invalid it must be `InvalidTransition`, from either function.
+
+The sixth test checks the normalization. Doubling `initial` to $(1, 1)$ leaves the log likelihood of the example at $\log 0.178$, as does scaling the first row of `transition` to $(2.7, 0.3)$. The weights $(2, 1)$ with the rows $(2.7, 0.3)$ and $(0.2, 1.8)$ must give $-1.6713133161521876$, which is the value under $\pi = (2/3, 1/3)$ and the rows $(0.9, 0.1)$ and $(0.1, 0.9)$, whereas the same weights without normalization would give $0.4343764516025846$. Each of the three comparisons is to within $10^{-12}$.
+
+The seventh test checks that a total of zero is refused. An `initial` of zeros must give `InvalidInitial`, and a transition row of zeros must give `InvalidTransition` both when the chain can reach the state of that row and when `initial` gives that state no weight. The test makes the same checks of `chain_log_likelihood`.
+
+The eighth test addresses the long recordings for which the scaling is needed. With four hundred rows of likelihoods $0.01$ and $0.02$, the product of the likelihoods along any sequence of states underflows double precision, and the test requires a log likelihood of $-1602.5772613470078$ to within $10^{-9}$. The ninth test checks the two boundary cases: a recording with no observations must score exactly zero, and a recording of three observations whose second has likelihood zero in both states must score $-\infty$.
+
+The property runs over 27 models, which enumerate the values $0$, $0.5$, and $1$ for the initial probability of the first state and for the two transition probabilities into it. For each model, it compares the exponential of the forward result with the explicit sum over the four sequences to within $10^{-12}$. These models include deterministic transitions, but they all have two states and two observations with positive likelihoods.
+
+The reference values $-1.6713133161521876$ and $-1602.5772613470078$ come from `checks/test_reference_values.py`, which sums over the sequences of states with the Python standard library. It computes the first from the normalized weights and the second in exact rational arithmetic.
 
 ```qvr
 #! The log evidence of a scored recording, or not a number if it was
@@ -332,6 +356,38 @@ property "scaling preserves the sum over the four paths" [numbers=float64] foral
     let second = (1.0 - p) * 0.2 * (b * 0.2 + (1.0 - b) * 0.8)
     expect two_observations(p, a, b) == first + second within 1e-12
 ```
+
+## Recordings of symbols
+
+When each observation is one of $K$ discrete symbols, the likelihood of an observation in a state is an entry of an emission matrix, and the model can be stated over the symbols themselves. The private program `switch_step` states one time of this model. The state moves from the previous state $i$ by a categorical draw with the weights of row $i$ of `transition`, and the symbol at that time is observed from a categorical distribution with the weights of the new state's row of `emission`. As in `likelihood_step`, the state is drawn under `marginalize`, and `switching_chain` scans the step over the times, starting from `start`.
+
+`switching[S, K, Time]` is the exported program. It takes the recording as `symbols`, with one integer per time, together with `start`, `transition`, and an `emission` matrix that has one row per state and one column per symbol, and it runs the chain over the times `0, ..., Time - 1`. `start` holds the weights of the state before the first symbol. Every move, the first included, thus follows `transition`, and the state at the first symbol is distributed as the normalized `start` moved once by the normalized `transition`.
+
+Like `likelihood_switching`, `switching` is a program into the one-point object `Recording`, and it returns the point of that object. Its value carries no information, and its weight is the probability of the symbols. The program normalizes `start` and each row of `transition` and of `emission` by its total, since each supplies the weights of a categorical distribution, and it checks none of them.
+
+`switching_log_likelihood[S, K, Time]` validates the arguments of `switching`. If no argument is refused, it runs the program, reads its weight with `weigh`, and returns `D.Ok` of the log of that weight. It has no effect, and its result is a `D.Result[ChainProblem, Real]`.
+
+The arguments are checked in their order, and the first that fails is reported. The symbols are checked first. Their type is `Int`, which admits every integer, and so the private `symbol_refusal` restricts the symbols to $0, \ldots, K - 1$ and gives `InvalidSymbol(t, k)` for the first time `t` whose symbol `k` lies outside that range.
+
+`start` and `transition` are then checked as `forward_log_likelihood` checks `initial` and `transition`. `emission` is checked last and in the same way as `transition`, with `D.Err(InvalidEmission)` for an entry that is negative, infinite, or not a number and for a row that totals zero. An empty recording with valid weights has a log likelihood of zero.
+
+`chain_log_likelihood[State, Time]` applies the same convention for `start` to a table of likelihoods: every move of its chain, the first included, is `transition`. It validates and normalizes its arguments as `forward_log_likelihood` does, and it returns the same type of result. For arguments that are already normalized, its result is thus that of `forward_log_likelihood` with the product of `start` and `transition` as `initial`.
+
+The block below defines the program, the validation, the two exported functions, and a property and nine tests.
+
+The property compares `chain_log_likelihood` with `forward_log_likelihood` started from the product of `start` and `transition`, on the 27 two-state models of the earlier property, and it requires the two likelihoods to agree to within $10^{-12}$. The first test pins `chain_log_likelihood` at the example of the previous section, where the likelihood is again $0.178$ because the symmetric transition leaves the uniform start unchanged. The second pins it at the weights $(2, 1)$ with the rows $(2.7, 0.3)$ and $(0.2, 1.8)$, where the log likelihood must be $-1.6820086052689356$.
+
+The third test uses three states and two rows of likelihoods, for which enumerating the nine sequences of states gives a log likelihood of $-1.458908065632403$. It requires `chain_log_likelihood` to return that value and to agree with `forward_log_likelihood` started from the product of `start` and `transition`.
+
+The fourth and fifth tests run `switching` itself and read its weight. With three states and two symbols, the recording $0, 1, 1$ must have probability $0.11407872499999998$, the sum over the 27 sequences of states, and its log must agree with the forward result over the emission columns of the three symbols, started from the product of `start` and `transition`. With the same states and three symbols, the recording $0, 1, 2$ must have a log likelihood of $-3.709441409626831$.
+
+The sixth and seventh tests check the refusals of `switching_log_likelihood`. A start of zeros, a transition row of zeros, and an emission row of zeros must give `InvalidInitial`, `InvalidTransition`, and `InvalidEmission`, and a negative, an infinite, and an undefined emission entry must each give `InvalidEmission`. With all three weightings invalid the result must be `InvalidInitial`, and with a valid start and the other two invalid it must be `InvalidTransition`.
+
+The eighth test doubles `start` and scales each row of `transition` and of `emission` by a factor of its own. The log likelihood must remain $-3.709441409626831$, whereas the scaled weights without normalization would give $4.114573422197637$.
+
+The ninth test checks the symbols with an alphabet of two. A negative symbol and the symbol $2$ must each be refused with its time, the first of two symbols outside the alphabet must be the one reported, and a symbol outside the alphabet must be reported even when `start` is all zeros, since the symbols are checked first. An empty recording must score exactly zero.
+
+All comparisons of values in these tests are to within $10^{-12}$. `checks/test_reference_values.py` recomputes each pinned value by enumerating the sequences of states, from normalized weights where a test scales them. The tests thus support the normalization and the two conventions for the first state at two and three states and at two and three symbols.
 
 ```qvr
 #! The hidden Markov model of `S` states over a recording of `Time`

@@ -128,6 +128,7 @@ define spm_matrix_priors[Region : Nat, Input : Nat](
     return {mean = mean, variance = variance}
 
 object Prior : FinSet 1
+object Statistic : Real 1
 
 #! The parameters at `moments` moved by standard normal draws: each is its
 #! mean plus its standard deviation times its draw.
@@ -216,7 +217,7 @@ define two_region_mask() : ConnectionMask[2, 1] !{} =
 #! A seeded draw from the prior of the two-region mask: the connections the
 #! mask leaves out are exactly zero, and the included ones and the
 #! self-connections are drawn away from their means.
-program prior_draw() : Prior -> Prior
+program prior_draw() : Prior -> Statistic
     let mask <- two_region_mask()
     let precision <- spm_default_log_precision()
     let p <- program spm_prior[2, 1](mask, precision)
@@ -243,7 +244,7 @@ define full_mask() : ConnectionMask[20, 1] !{} =
 #! prior's standard deviation (mean square 0.0039 or 0.0625), or the
 #! variance taken as the standard deviation (1/4096), fails
 #! (checks/test_reference_values.py).
-program prior_spread() : Prior -> Prior
+program prior_spread() : Prior -> Statistic
     let mask <- full_mask()
     let precision <- spm_default_log_precision()
     let moments <- spm_matrix_priors[20, 1](mask, precision)

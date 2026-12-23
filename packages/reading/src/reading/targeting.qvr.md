@@ -108,6 +108,8 @@ export define landing_log_density[Word : Nat](
     let parameters : LinearLanding[Fin Word] = for k : Fin Word. {shift_intercept = shift_intercept[k], shift_slope = shift_slope[k], spread_intercept = spread_intercept[k], spread_slope = spread_slope[k]}
     SwiftLandings.landing_score[Word](parameters, log_weights, centers, launch, 0.0, observed)
 
+#! The one-point object: a program into it has one value, and what it
+#! says of the landing positions is the weight it puts on them.
 object Landing : FinSet 1
 
 #! A law of the landing position of a saccade launched from `launch` at the
@@ -140,7 +142,8 @@ export module Landings(L : LandingLaw)
         marginalize target : Word <- Categorical(logits=log_weights) [over=Saccade]
             let center = centers[target]
             observe observed : Saccade <- L.law(parameters[target], launches, center, dwells) [via=order]
-        return observed
+        let point = 0
+        return point
 
     export define landing_score[Word : Nat](
         parameters : (L.Params)[Fin Word], log_weights : Real[Fin Word], centers : Real[Fin Word],
@@ -152,7 +155,7 @@ export module Landings(L : LandingLaw)
     define weighed[Word : Nat](
         parameters : (L.Params)[Fin Word], log_weights : Real[Fin Word], centers : Real[Fin Word],
         launch : Real, dwell : Real, observed : Real,
-    ) : Real[Fin 1] * LogWeight !{} =
+    ) : Int * LogWeight !{} =
         let weights_row = for k : Fin 1, j : Fin Word. log_weights[j]
         handle score with weights.weigh in
             landing[Word, 1](parameters, weights_row, centers, [launch], [dwell], [observed])
@@ -177,7 +180,7 @@ test "two targets with unequal spreads give the weighted mixture density" [numbe
 #! landing at 2 and at 5. Each saccade's target is summed out on its own,
 #! so the log density is the sum of the two mixtures, -1.911415018302467
 #! and -2.174001742404226, recomputed in `checks/test_reference_values.py`.
-define two_saccades() : Real[Fin 2] * LogWeight !{} =
+define two_saccades() : Int * LogWeight !{} =
     let parameters : LinearLanding[Fin 2] = [{shift_intercept = 0.5, shift_slope = 0.25, spread_intercept = 1.0, spread_slope = 0.5}, {shift_intercept = -0.5, shift_slope = 0.5, spread_intercept = 0.5, spread_slope = 0.25}]
     let log_weights = [[log(1.0 / 3.0), log(2.0 / 3.0)], [log(0.75), log(0.25)]]
     handle score with weights.weigh in

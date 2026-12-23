@@ -21,19 +21,19 @@ $$\dot z = Az + Cu + \sum_j u_j B_j z + \sum_k z_k D_k z.$$
 
 ## The signature of a state equation
 
-The three models share one interface. A module with the signature `StateEquation` has a type `Coupling[State, Input]` for its matrices and a function `rate(p, state, input)` that returns $\dot z$. `Linear`, `Bilinear` and `Nonlinear` are the three models, and the rate of each calls the rate of the one before it and adds a term.
+The three models share one interface. A module with the signature `StateEquation` has a type `Coupling[State, Input]` for its matrices and a function `rate(p, state, input)` that returns $\dot z$. `Linear`, `Bilinear`, and `Nonlinear` are the three models, and the rate of each calls the rate of the one before it and adds a term.
 
 The fields of the coupling records are `dynamics` for $A$, `drive` for $C$, `input_changes` for the $B_j$ with the input as its first index, and `state_changes` for the $D_k$ with the modulating region as its first index. The type checker establishes the shapes. No rate has an effect or a failure case, and none checks that its arguments are finite.
 
-`trajectory(E, p, initial, times, input)` integrates any `StateEquation` under a constant input, from the state `initial` at the first of `times`, and returns the state at each of the times. It uses the `tsit5` method of `odeint` with a relative tolerance of $10^{-10}$ and an absolute tolerance of $10^{-12}$.
+`trajectory(E, p, initial, times, input)` integrates any `StateEquation` under a constant input, from the state `initial` at the first of `times`, and returns the state at each of the times. It uses the `tsit5` method of the builtin `odeint` with a relative tolerance of $10^{-10}$ and an absolute tolerance of $10^{-12}$, and it has no effect and does not check `times`.
 
 ### Nesting
 
 Each model contains the one before it as the case in which the added matrices are zero. The signature `Nesting` states this relation between a `Base` and an `Extended` state equation. It has a function `restrict`, which maps a coupling of the base model to a coupling of the extended one, and the equation `restricted_rate`, which requires `Extended.rate(restrict(p), x, u)` to equal `Base.rate(p, x, u)`.
 
-`LinearInBilinear` and `BilinearInNonlinear` are the two nestings, and the `restrict` of each fills the added matrices with zeros. The equation is a law of the signature, and Quivers tests a law of this kind at each module that is given the signature, on cases that it draws ([signatures and functors](https://quivers.dev/reference/qvr/signatures-and-functors/)). The two nestings are thus tested at drawn couplings, states and inputs when the module is checked, which supports the law at those cases.
+`LinearInBilinear` and `BilinearInNonlinear` are the two nestings, and the `restrict` of each fills the added matrices with zeros. The equation is a law of the signature, and Quivers tests a law of this kind at each module that is given the signature, on cases that it draws ([signatures and functors](https://quivers.dev/reference/qvr/signatures-and-functors/)). The two nestings are thus tested at drawn couplings, states, and inputs when the module is checked, which supports the law at those cases.
 
-The first block below defines the two signatures, the five modules and `trajectory`.
+The first block below defines the two signatures, the five modules, and `trajectory`.
 
 ```qvr
 export signature StateEquation
@@ -154,7 +154,7 @@ With one region and one input, let $A = -2$, $C = 3$, and $u = 1$. The linear ra
 
 The first test below checks these two values, and it checks that `bilinear` and `nonlinear` return the linear rate when every entry of $B$ and $D$ is zero. Since the modulation is zero throughout, this test cannot detect an error in the modulation terms themselves, which the property after it addresses.
 
-The second test integrates the `Linear` state equation with `trajectory`. From the state 1 with $A = -1$, $C = 0$ and $u = 0$, the state at time 1 must be $e^{-1} = 0.36787944117144233$ to within $10^{-8}$.
+The second test integrates the `Linear` state equation with `trajectory`. From the state 1 with $A = -1$, $C = 0$, and $u = 0$, the state at time 1 must be $e^{-1} = 0.36787944117144233$ to within $10^{-8}$.
 
 ```qvr
 define nested_models() : Bool !{} =

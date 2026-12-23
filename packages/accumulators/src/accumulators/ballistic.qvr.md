@@ -410,8 +410,9 @@ test "seeded runs of the mechanism never finish with the probability of a rate t
     expect finish_frequency(1.0, 0.5, 1.0, 1.0, 1e300) == 0.8413447460685429 within 0.03
 
 object Once : FinSet 1
+object FinishTime : Real 1
 
-program one_finish(threshold : Real, start_range : Real, drift : Real, drift_sd : Real) : Once -> Once
+program one_finish(threshold : Real, start_range : Real, drift : Real, drift_sd : Real) : Once -> FinishTime
     let finish <- sample BallisticFinish(threshold=threshold, start_range=start_range, drift=drift, drift_sd=drift_sd)
     return finish
 

@@ -85,6 +85,7 @@ When the drive includes noise, the column follows a stochastic differential equa
 
 ```qvr
 object Column : FinSet 1
+object Statistic : Real 1
 
 #! A noisy drive: `noise` scales two independent white noises added to the
 #! stellate and pyramidal drives, which enter the column as `drive_rates`
@@ -179,7 +180,9 @@ The last three tests of the block check the noisy column, again with the populat
 
 The second of them draws one step of `noisy_column` under a fixed seed, with the same step and noise scales. Dividing the two driven velocities by their scales and by $0.5$ recovers the two draws of that step, and the test requires the recovered draws to differ. It thus checks that the two noises are separate draws, which a program that passed one draw to both would fail.
 
-The third of them draws `noisy_column` under a fixed seed, with a noise of scale 2 on the stellate drive, for 160000 steps of $0.05$. In continuous time the stationary variance of the stellate potential is 1, and at this step the variance of the discretized chain is $1.0263153458419736$. The test requires the mean square over the last 80000 steps to lie within $0.1433$ of that value, which is four times its standard error of $0.0358$. `checks/test_reference_values.py` computes the variance and the standard error. A noise scale 10% too large would give a variance of $1.2418$, and the same file confirms that this value lies outside the tolerance.
+The third of them draws `noisy_column` under a fixed seed, with a noise of scale 2 on the stellate drive, for 160000 steps of $0.05$. In continuous time the stationary variance of the stellate potential is 1, and at this step the variance of the discretized chain is $1.0263153458419736$. The test requires the mean square over the last 80000 steps to lie within $0.1433$ of that value, which is four times its standard error of $0.0358$.
+
+`checks/test_reference_values.py` computes the variance and the standard error. A noise scale 10% too large would give a variance of $1.2418$, and the same file confirms that this value lies outside the tolerance.
 
 No test in this example integrates the coupled column at the parameters of Table 1.
 
@@ -238,7 +241,7 @@ define both_noises() : ColumnDrive !{} =
 #! `one_step`, the stellate velocity is 2 * 0.5 times the stellate draw and
 #! the pyramidal velocity 3 * 0.5 times the pyramidal draw, so the two
 #! recovered draws are returned; for independent draws they differ.
-program noisy_step() : Column -> Column
+program noisy_step() : Column -> Statistic
     let params <- disconnected()
     let initial <- rest()
     let drive <- quiet()
@@ -267,7 +270,7 @@ define long_grid() : Real[Fin 160001] !{} =
 #! over the last 80000 steps has standard error 0.0358 (exact Gaussian
 #! autocovariances); the tolerance is four standard errors, so a noise
 #! scale 10% too large (variance 1.2418) fails (checks/test_reference_values.py).
-program stationary_power() : Column -> Column
+program stationary_power() : Column -> Statistic
     let params <- disconnected()
     let initial <- rest()
     let times <- long_grid()

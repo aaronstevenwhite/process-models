@@ -1,15 +1,17 @@
 ---
 title: "The SWIFT model"
-description: "Combines target selection, landing densities, processing rates, and jump scores into the SWIFT likelihood of a fully observed history."
+description: "Combines target selection, landing densities, processing rates, and jump scores into the SWIFT likelihood of a fully observed history, with the unobserved saccade targets summed out."
 ---
 
-This example computes the probability of a history of reading events under SWIFT when every event is observed. SWIFT ([Engbert, Nuthmann, Richter, and Kliegl, 2005](https://doi.org/10.1037/0033-295X.112.4.777)) holds that readers process several words in parallel, that a timer largely independent of processing triggers saccades, and that the activations of the words determine the targets. This example combines the parts of the model that the package provides and checks each against values computed by hand.
+The likelihood of a recording of eye movements under SWIFT is an average over the events inside the model that the recording does not show, and each term of that average is the likelihood of a history in which every event is observed. This example computes the likelihood of such a history. It combines the parts of the model that the package provides, and it checks each part, and the likelihood itself, against values computed by hand or by independent code.
 
-We follow the formulation of [Seelig, Rabe, Malem-Shinitski, Risse, Reich, and Engbert (2020, Section 2)](https://doi.org/10.1016/j.jmp.2019.102313), in which the state of the model is a vector of counters: one each for the timer, the two stages of saccade programming and the execution of the saccade, and one for the processing of each word. A transition changes one counter by one step, and between transitions each counter has a fixed rate. If the whole history of transitions were observed, its likelihood would thus be the [score of a path](../jumps.qvr.md#a-path), with rates from [`reading.activation`](../activation.qvr.md) and landing positions from [`reading.targeting`](../targeting.qvr.md).
+SWIFT ([Engbert et al., 2005](https://doi.org/10.1037/0033-295X.112.4.777); [Seelig et al., 2020, §2](https://doi.org/10.1016/j.jmp.2019.102313)) holds that readers process several words in parallel, that a timer largely independent of processing triggers saccades, and that the activations of the words determine the targets. We follow the formulation of [Seelig et al. (2020, §2)](https://doi.org/10.1016/j.jmp.2019.102313), in which the state of the model is a vector of counters: one each for the timer, the two stages of saccade programming and the execution of the saccade, and one for the processing of each word. The section, equation and table numbers that we cite are those of the preprint of that paper ([arXiv:1901.11110v3](https://arxiv.org/abs/1901.11110v3)).
 
-A recording of eye movements shows only the fixations, and so the likelihood of a scanpath must average over the histories that could have produced it. Seelig et al. (2020, Section 3) approximate this average by evaluating the probability of each fixation position on one simulated realization of the activations and by estimating the density of each fixation duration from simulated durations. The example covers only the likelihood given the history.
+A transition changes one counter by one step, and between transitions each counter has a fixed rate. If the whole history of transitions were observed, its likelihood would thus be the [score of a path](../jumps.qvr.md#a-path), with rates from [`reading.activation`](../activation.qvr.md) and landing positions from [`reading.targeting`](../targeting.qvr.md).
 
-The imports below bring in the three modules of the package that the example checks, the race score of `chronometry`, and the list type that the race score takes.
+A recording of eye movements shows only the fixations, and so the likelihood of a scanpath must average over the histories that could have produced it. [Seelig et al. (2020, §3)](https://doi.org/10.1016/j.jmp.2019.102313) approximate this average by evaluating the probability of each fixation position on one simulated realization of the activations and by estimating the density of each fixation duration from simulated durations. The example covers only the likelihood given the history.
+
+The imports below bring in the three modules of the package that the example checks, the race score of `chronometry`, the list type that the race score takes, and the modules of `std` that provide infinities and the `weigh` handler.
 
 ```qvr
 import chronometry.races as R
@@ -23,9 +25,11 @@ import std.weights as weights
 
 ## Targets, landing positions, and rates
 
-The first test evaluates the target probabilities, the landing density and the score of one event. With activations $(1, 2, 0)$ and $\gamma = 1$, the targets have probabilities $(1/3, 2/3, 0)$. A landing position one character from each of two word centers, with unit spread and no dependence of the shift or the spread on the launch distance, has density $\phi(1)$ whichever word was the target, and so this test does not constrain the terms that are linear in that distance. A separate test lets the mean and the spread depend on the launch distance. With one word, landings at $3.5$ and $4.5$ have log densities $\log \phi(0)$ and $\log \phi(1)$. With two words weighted $1/3$ and $2/3$, a landing at the first center has log density $\log(\phi(0)/3 + 2\phi(4)/3)$.
+The first test evaluates the target probabilities, the landing density and the score of one event. With activations $(1, 2, 0)$ and $\gamma = 1$, the targets have probabilities $(1/3, 2/3, 0)$. A landing position one character from each of two word centers, with unit spread and no dependence of the shift or the spread on the launch distance, has density $\phi(1)$ whichever word was the target, and so this test does not constrain the terms that are linear in that distance.
 
 With rates $(2, 3, 0)$, the second event after $0.7$ units has log density $\log 3 - 0.7 \times 5$, and the third event is impossible. The same density follows from a race between two exponential finishing times, and the test compares the two scores.
+
+The second test lets the mean and the spread of the landing position depend on the launch distance. With one word, landings at $3.5$ and $4.5$ have log densities $\log \phi(0)$ and $\log \phi(1)$. With two words weighted $1/3$ and $2/3$, a landing at the first center has log density $\log(\phi(0)/3 + 2\phi(4)/3)$.
 
 The remaining tests evaluate the rates. A field with extents 2 and 4 has rate $3/(2 \times 6) = 1/4$ at the gaze and zero at 3 letters to the left. With a length exponent of one, a word with present letters at 0 and 1 and a padded letter at 3 has rate $(1/4 + 15/64)/2$, which the padded letter would change if it were counted. A timer with 15 steps, a mean of 250, and inhibition $1/2$ at the maximal activation has rate $(15/250)/1.5 = 0.04$.
 
@@ -77,7 +81,7 @@ test "foveal inhibition slows the timer rate" [numbers=float64] =
 
 ## The score of a path
 
-The last test scores a path of two events and a final interval. Let the first event occur after $0.5$ units at rate 2 out of a total of 5, and the second after $0.25$ units at rate 4 out of a total of 4. Nothing then happens for 2 units at total rate 1. The log density is
+The last test of this part scores a path of two events and a final interval. Let the first event occur after $0.5$ units at rate 2 out of a total of 5, and the second after $0.25$ units at rate 4 out of a total of 4. Nothing then happens for 2 units at total rate 1. The log density is
 
 $$(\log 2 - 2.5) + (\log 4 - 1) - 2 = \log 8 - 5.5.$$
 
@@ -100,14 +104,81 @@ test "a complete jump path includes the terminal survival factor" [numbers=float
 
 ## The likelihood of a history
 
+A history consists of the transitions of the counters, each with the time since the one before it, a final interval without a transition, and the landing position of each saccade. No counter records the word at which a saccade was aimed, and so the likelihood of a history sums over the targets of its saccades. We first state the model as the example implements it, then the sum over the targets, and then the programs that compute it.
+
+### Parameters and the line of text
+
+`SwiftParams` holds the parameters of the restricted model that [Seelig et al. (2020, §2.6)](https://doi.org/10.1016/j.jmp.2019.102313) use for their simulations. Table 2 of that paper lists eleven of them: $\alpha$, $\beta$, $\delta_0$, $\eta$, $t_{\mathrm{sac}}$, $h$, $\tau_l$, $\tau_n$, $\tau_x$, $R$ and $M$. The numbers of steps of the counters are those of §2.6, the target power is the exponent $\gamma$ of the selection rule (§2.1, Eq. 6), and the landing law is that of §2.5.
+
+The record gives each of the timer, the labile stage, the nonlabile stage and the execution of the saccade a number of steps and a mean duration, and it gives the activation of a word a number of steps. Its remaining fields are the inhibition $h$ of the timer, the intercept $\alpha$ and the frequency slope $\beta$ of the activation ceilings, the half-width `span` of the processing span, which the example takes to be the same on both sides of the gaze, the length exponent $\eta$, the target power, the refixation factor $R$, the mislocation factor $M$, and a `T.LinearLanding` record for the landing law.
+
+Table 2 lists no decay constant $\omega$. We infer from its absence that the global decay of activation of §2.4 is not part of the restricted model, and the example has none.
+
+A `Line[Word, Letter]` holds the text: the letter positions of each word, padded to a common length with a mask `present`, the center and the log frequency of each word, and the largest log frequency of the corpus.
+
+### Counters, transitions and rates
+
+A `Transition` holds the time `elapsed` since the previous transition and the number `event` of the counter that moved, which is 0 for the timer, 1, 2 and 3 for the labile stage, the nonlabile stage and the execution of the saccade, and $4 + j$ for word $j$. A line of `Word` words thus has `Word + 4` counters, and `chain` states this number in the types as the extent `nat_add(Word, 4)`. A `Counters` record holds the state after a transition, together with the rates that governed that transition.
+
+The counters move as follows.
+
+- The timer advances one step at a time. At its last step it returns to zero and starts a labile stage at its first step, in place of any labile stage that is running.
+- When the labile stage ends, the target is selected, with the log weights that `T.target_log_weights` gives the activations at that moment, and the nonlabile stage starts.
+- When the nonlabile stage ends, the saccade starts, and its launch site is the gaze at that moment.
+- The last step of the execution counter ends the saccade. The eyes are then at the observed landing position, and the fixated word is the word whose center is nearest to it, which `nearest_word` finds.
+- The counter of a word rises one step at a time to the number of activation steps and then falls one step at a time to zero, after which the word is done. The activation of the word is its ceiling, from `A.activation_ceiling`, times the fraction of the steps that its counter has reached.
+
+`counter_rates` gives the rate of every counter in a state ([Seelig et al., 2020, Table 1](https://doi.org/10.1016/j.jmp.2019.102313)). The rate of the timer is `A.timer_rate` at the activation of the fixated word. The rate of a running stage is its number of steps divided by its mean duration, where the mean of a labile stage is first multiplied by the factor described in the next section, and the rate of an unfinished word is its processing rate, from `A.word_rates`, times the number of activation steps divided by the intercept.
+
+Two of these rates are zero for part of the time. A labile stage at its last step pauses while a nonlabile stage or a saccade runs ([Seelig et al., 2020, §3.2, case 1](https://doi.org/10.1016/j.jmp.2019.102313)), so that a history in which it ends during that time has probability zero. A word whose activation is still rising pauses during a saccade, while a word whose activation is falling continues ([Seelig et al., 2020, §2.4](https://doi.org/10.1016/j.jmp.2019.102313)).
+
+### Refixations and mislocated fixations
+
+A landing on the word that was fixated before the saccade is a refixation. A landing on a word other than the selected target is a mislocated fixation, in the definition of [Seelig et al. (2020, §3.1)](https://doi.org/10.1016/j.jmp.2019.102313). Section 2.5 of the same paper defines mislocated fixations differently, as events that occur with a stated probability, and we do not use that definition.
+
+Either kind of landing resets the timer and starts a labile stage at once ([Seelig et al., 2020, §3.2, case 3](https://doi.org/10.1016/j.jmp.2019.102313)). The mean duration of that stage is multiplied by $f_r = 1/R$ after a refixation and by $f_m = 1/M$ after a mislocated fixation ([Seelig et al., 2020, §3.2, Eq. 25](https://doi.org/10.1016/j.jmp.2019.102313)), so that its rate is that of an ordinary labile stage times $R$ or $M$. A labile stage that the timer starts has the factor one. [Seelig et al. (2020, §2.5)](https://doi.org/10.1016/j.jmp.2019.102313) take $0 < R \leq 1$ and describe the labile stage as reduced by the factor $R$, though multiplying its mean by $1/R$ lengthens it for $R < 1$, and their Table 2 lists $M = 1.5$ against the range $0 < M \leq 1$ that §2.5 states. We follow §3.2 as written, and the example requires only that $R$ and $M$ be positive.
+
+For a fixation that is both a refixation and mislocated, the source writes $f^{r,m}$ without saying which factor applies. We apply $f_r$, which is our choice: the source lists refixations first where it treats the two together, but it excludes neither the other factor nor the product of the two.
+
+A landing that is neither a refixation nor mislocated leaves the timer at its step and a running labile stage at its step. After any landing, no nonlabile stage and no saccade is running.
+
+### The sum over targets
+
+The target of a saccade enters the likelihood in two places. The landing position is distributed by the landing law of the target, and the target decides whether the landing is mislocated and thus whether it resets the timer. Since a reset changes which later step of the timer is its last, the target of one saccade changes the probability of transitions that follow later saccades, and the sum over the targets does not separate into one sum for each saccade.
+
+We compute the sum with a chain over the saccades. The state of the chain at a landing is the step of the timer, whether a labile stage is running, and the target of the saccade that landed. With `Timer` timer steps and `Word` words there are `2 Timer Word` states, and the types state this number as the extent `nat_mul(2, nat_mul(Timer, Word))`. A `Hidden` record is a state decoded from its index.
+
+The landings divide the transitions into segments, of which the last ends with the final interval. The probability of a segment depends on the counters at its start, and so `chain` runs each segment from every start that the states allow. There is one start for each timer step with no labile stage running, one for each timer step with a labile stage running, and one for the counters that a reset leaves, which makes `2 Timer + 1` runs for each segment. The score of a `Run` is the weight of `J.jump_path` on the transitions of the segment at the rates of `counter_rates`.
+
+A state does not record the step of a running labile stage. `landing_labile` reads that step, for each timer step, from the first of the segment's runs of positive probability that ends at that timer step with a labile stage running, where the runs are taken in the order just given. If no run does, the result is `D.None`, and the chain gives probability zero to the state with that timer step and a running labile stage.
+
+This rule assumes that every such run ends with the labile stage at the same step. The argument is that a labile stage running at a landing was started by the timer after the target of that saccade was selected, and that each labile transition since then has moved it one step, so that its step is determined by the step of the timer. We do not prove this assumption. The tests below support it through twelve histories whose likelihoods agree with enumerations that carry every counter along every sequence of targets.
+
+### The programs and the score
+
+`chain[Word, Letter, Step, Saccade, Timer]` returns the tables of the chain as a `Chain` record. For each saccade and each previous state it holds the score of the segment that the saccade ends, the launch site of the saccade, and the log probability of each next state. The segment is run from the reset counters if the landing before it was a refixation or missed the target of the previous state, and from the carried timer step and labile stage otherwise. The log probability of a next state is the log weight of its target at the selection, if its timer step and labile stage are those with which the run ends, and $-\infty$ otherwise.
+
+`saccade_step` is the cell of the chain. It scores the segment, sums out the next state, and observes the landing position from `T.Swift.law` for the target of that state. At the last saccade it also scores the transitions after the landing and the final interval, from the next state. The landing is observed in the cell, and not through `T.Landings` of [`reading.targeting`](../targeting.qvr.md), because `Landings` sums the target out of each saccade separately, while here the target is part of the state.
+
+`swift_history[Word, Letter, Step, Saccade, Timer]` builds the chain and runs it over the saccades with the program `saccades`. Both are programs into the one-point object `History`. Each returns the point of that object, which carries no information, and the meaning of `swift_history` is the weight that it puts on the history, that is, the likelihood. For a history without a saccade the chain has no step, and `swift_history` scores the transitions and the final interval directly.
+
+`history_score` validates its arguments and returns the weight of `swift_history`, which it reads with the `weigh` handler of `std.weights`. Its result is a `D.Result[HistoryProblem, Real]`, and it has the empty effect row. It returns `D.Err(InvalidParameters)` unless the timer, the three stages and the activation each have at least one step, the four mean durations are positive, the intercept, the span, $R$ and $M$ are positive, the inhibition, the length exponent and the target power are nonnegative, the spread of the landing law has a positive intercept and a nonnegative slope, and every real parameter is finite.
+
+It then returns `D.Err(InvalidHistory)` in four cases: the extent `Timer` differs from the value `p.timer_steps`, a transition names no counter, the transitions do not end exactly `Saccade` saccades, or a wait, a landing position or the gaze is not finite or a wait is negative, where the waits include the final one. A history in which a paused labile stage ends is valid and impossible, and its score is `D.Ok` of $-\infty$. `swift_history` and `chain` validate nothing.
+
+The numbers of counters and of states are stated in the types, and no check of them is made when the score runs. The type checker establishes that the chain has `nat_mul(2, nat_mul(Timer, Word))` states, and it refuses a caller that takes the result of `chain` at any other number. `checks/test_static_extents.py` shows this for two words and one timer step, where a caller at four states checks and callers at six and at two states are refused. Only the comparison of `Timer` with `p.timer_steps`, which relates an extent to a value, is made at run time.
+
+The block below defines the records and families of the model, `counter_rates`, the private transition rules and segment runs, `chain`, the programs, and `history_score`.
+
 ```qvr
-#! The parameters of the restricted model of Seelig et al. (2020, Table 2):
-#! the number of steps and the mean duration of the timer, the two saccade
-#! stages and the execution; the foveal inhibition of the timer; the number
-#! of activation steps; the intercept and frequency slope of the ceilings;
-#! the half-width of the processing span; the length exponent; the target
-#! power; the refixation factor R; the mislocation factor M; and the
-#! landing law. The restricted model has no global decay.
+#! The parameters of the restricted model of Seelig et al. (2020, Section
+#! 2.6): the eleven of its Table 2 (the mean durations of the timer, the two
+#! saccade stages and the execution; the foveal inhibition of the timer; the
+#! intercept and frequency slope of the ceilings; the half-width of the
+#! processing span; the length exponent; the refixation factor R; and the
+#! mislocation factor M), the numbers of steps of Section 2.6, the target
+#! power of Section 2.1 and the landing law of Section 2.5. Table 2 lists no
+#! decay constant, so the model is taken to have no global decay.
 export record SwiftParams {timer_steps : Int, timer_mean : Real, inhibition : Real, labile_steps : Int, labile_mean : Real, nonlabile_steps : Int, nonlabile_mean : Real, execution_steps : Int, execution_mean : Real, activation_steps : Int, intercept : Real, slope : Real, span : Real, length_exponent : Real, power : Real, refixation : Real, mislocation : Real, landing : T.LinearLanding}
 
 #! A line of text: each word's letter positions, padded to a common length
@@ -132,14 +203,6 @@ define running(counter : D.Option[Int]) : Bool !{} =
             return true
         D.None =>
             return false
-
-#! The step a stage counter has reached, or -1 if the stage is not running.
-define reached(counter : D.Option[Int]) : Int !{} =
-    case counter
-        D.Some(n) =>
-            return n
-        D.None =>
-            return -1
 
 #! A stage counter after one step: running one step further, or ended at
 #! its last step. A stage that is not running does not move.
@@ -173,9 +236,9 @@ define activations[Word : Nat, Event : Nat](p : SwiftParams, ceilings : Real[Fin
 #! its processing rate scaled by the number of activation steps over the
 #! intercept. The mean duration of a labile stage is multiplied by its
 #! factor f, which is f_r = 1/R for a stage a refixation started, f_m = 1/M
-#! for one a mislocated fixation started, and 1 otherwise (Section 3, case
+#! for one a mislocated fixation started, and 1 otherwise (Section 3.2, case
 #! 3, Eq. 25). A labile stage at its last step pauses while a nonlabile
-#! stage or a saccade runs (Section 3, case 1), and a word still rising
+#! stage or a saccade runs (Section 3.2, case 1), and a word still rising
 #! pauses during a saccade (Section 2.4).
 export define counter_rates[Word : Nat, Letter : Nat, Event : Nat](
     p : SwiftParams, line : Line[Word, Letter], ceilings : Real[Fin Word], s : Counters[Word, Event],
@@ -292,9 +355,9 @@ define path_weight[Event : Nat, Step : Nat](
 
 #! A segment of a history run from one starting state: the log probability
 #! of its transitions and final interval as a path of the counters' jump
-#! process, the counters at its end, and their timer step and labile step,
-#! -1 if no labile stage runs.
-export family Run[Word : Nat, Event : Nat] : Type = {score : Real, last : Counters[Word, Event], timer : Int, labile : Int}
+#! process, the counters at its end, and their timer step. The labile
+#! stage it ends with is that of the counters, `last.labile`.
+export family Run[Word : Nat, Event : Nat] : Type = {score : Real, last : Counters[Word, Event], timer : Int}
 
 #! The segment of the transitions from `first` to `last` of a history, run
 #! from `start`, followed by a final interval of `final_wait`. The segment
@@ -318,8 +381,7 @@ define segment_run[Word : Nat, Letter : Nat, Event : Nat, Step : Nat](
     let end <- final_counters[Word, Event, Step](start, states)
     let terminal <- counter_rates[Word, Letter, Event](p, line, ceilings, end)
     let path <- path_weight[Event, Step](rates, waits, events, terminal, final_wait)
-    let labile <- reached(end.labile)
-    return {score = weight_value(path[1]), last = end, timer = end.timer, labile = labile}
+    return {score = weight_value(path[1]), last = end, timer = end.timer}
 
 #! The counters at the start of a fixation, before any reset: the eyes
 #! moved to the landing position and the word nearest it.
@@ -336,7 +398,7 @@ define carried[Word : Nat, Event : Nat](s : Counters[Word, Event], timer : Int, 
     return stripped ++ {timer = timer, labile = labile, labile_factor = 1.0, nonlabile = off, execution = off}
 
 #! A fixation's starting counters when its landing resets the timer and
-#! starts a labile stage of factor `stretch` at once (Section 3, case 3).
+#! starts a labile stage of factor `stretch` at once (Section 3.2, case 3).
 define restarted[Word : Nat, Event : Nat](s : Counters[Word, Event], stretch : Real) : Counters[Word, Event] !{} =
     let off : D.Option[Int] = D.None
     let fresh : D.Option[Int] = D.Some(0)
@@ -370,10 +432,20 @@ define segment_runs[Word : Nat, Letter : Nat, Event : Nat, Step : Nat, Timer : N
     let restart <- segment_run[Word, Letter, Event, Step](p, line, ceilings, starts.restart, transitions, first, last, final_wait)
     return {idle = idle, running = running, restart = restart}
 
-#! `D.Some(value)` if `present`, and `D.None` otherwise.
-define present_or_none(present : Bool, value : Int) : D.Option[Int] !{} =
-    if present then
-        return D.Some(value)
+#! The labile stage that the run at position `k` of the `3 Timer` layout of
+#! `landing_labile` ends with, if `found`, and `D.None` otherwise.
+define labile_at[Word : Nat, Event : Nat, Timer : Nat](runs : Runs[Word, Event, Timer], found : Bool, k : Int) : D.Option[Int] !{} =
+    let width = length(runs.idle)
+    let group = k / width
+    let column = k - group * width
+    if found then
+        if group == 0 then
+            return runs.idle[column].last.labile
+        else
+            if group == 1 then
+                return runs.running[column].last.labile
+            else
+                return runs.restart.last.labile
     else
         return D.None
 
@@ -396,26 +468,27 @@ define landing_labile[Word : Nat, Event : Nat, Timer : Nat](runs : Runs[Word, Ev
     let width = length(runs.idle)
     let idle_scores = map(runs.idle, r -> r.score)
     let idle_timers = map(runs.idle, r -> r.timer)
-    let idle_labiles = map(runs.idle, r -> r.labile)
+    let idle_on <- traverse(runs.idle, r -> running(r.last.labile))
     let running_scores = map(runs.running, r -> r.score)
     let running_timers = map(runs.running, r -> r.timer)
-    let running_labiles = map(runs.running, r -> r.labile)
+    let running_on <- traverse(runs.running, r -> running(r.last.labile))
+    let restart_on <- running(runs.restart.last.labile)
     let group = for k : Fin nat_mul(3, Timer). int(k) / width
     let column = for k : Fin nat_mul(3, Timer). int(k) - (int(k) / width) * width
     let scores = for k : Fin nat_mul(3, Timer). select(group[k] == 0, idle_scores[column[k]], select(group[k] == 1, running_scores[column[k]], runs.restart.score))
     let timers = for k : Fin nat_mul(3, Timer). select(group[k] == 0, idle_timers[column[k]], select(group[k] == 1, running_timers[column[k]], runs.restart.timer))
-    let labiles = for k : Fin nat_mul(3, Timer). select(group[k] == 0, idle_labiles[column[k]], select(group[k] == 1, running_labiles[column[k]], runs.restart.labile))
-    let running = scores > 0.0 - infinity && labiles >= 0
-    let found = for c : Fin Timer. sum(real(running && timers == int(c))) > 0.0
-    let first = for c : Fin Timer. labiles[argmax(real(running && timers == int(c)))]
-    traverse(for c : Fin Timer. int(c), c -> present_or_none(found[c], first[c]))
+    let labile_on = for k : Fin nat_mul(3, Timer). (group[k] == 0 && idle_on[column[k]]) || (group[k] == 1 && running_on[column[k]]) || (group[k] == 2 && restart_on)
+    let live = scores > 0.0 - infinity && labile_on
+    let found = for c : Fin Timer. sum(real(live && timers == int(c))) > 0.0
+    let first = for c : Fin Timer. int(argmax(real(live && timers == int(c))))
+    traverse(for c : Fin Timer. int(c), c -> labile_at(runs, found[c], first[c]))
 
 #! The starts of the segment after a landing at `landing`, from the runs of
 #! the segment the landing ends. A landing on a word other than the target
 #! is a mislocated fixation, and a landing on the word fixated before is a
 #! refixation; either resets the timer and starts a labile stage at once,
 #! with f_r = 1/R for a refixation and f_m = 1/M for a mislocated fixation
-#! (Section 3, case 3, Eq. 25). For a fixation that is both, the source
+#! (Section 3.2, case 3, Eq. 25). For a fixation that is both, the source
 #! gives f^{r,m} without saying which factor applies; we apply f_r, treating
 #! refixation first, as Section 3 and the caption of its Figure 4(d) list
 #! it. A landing that resets nothing carries the timer step and the labile
@@ -487,7 +560,7 @@ define rows[Word : Nat, Event : Nat, Timer : Nat, State : Nat](starts : Starts[W
     let impossible = 0.0 - infinity
     let aims = map(chosen, r -> r.last.aim)
     let end_timers = map(chosen, r -> r.timer)
-    let end_labiles = map(chosen, r -> r.labile >= 0)
+    let end_labiles <- traverse(chosen, r -> running(r.last.labile))
     let logits = for a : Fin State. for z : Fin State. select(timers[z] == end_timers[a] && labiles[z] == end_labiles[a], aims[a, targets[z]], impossible)
     return {scores = map(chosen, r -> r.score), launches = map(chosen, r -> r.last.launch), logits = logits}
 
@@ -576,8 +649,11 @@ program saccades[Saccade : Nat, State : Nat](
     let point = 0
     return point
 
-#! SWIFT's likelihood of a fully observed history (Seelig et al., 2020,
-#! Section 3): the transitions and the final interval are a path of the
+#! The likelihood of a fully observed history of SWIFT's jump process, the
+#! process of Seelig et al. (2020, Section 2.1, Eq. 8) simulated as in their
+#! Section 2.6 (Eq. 18). The paper does not state this likelihood: its
+#! Section 3 approximates the likelihood when the internal states are
+#! unobserved. The transitions and the final interval are a path of the
 #! counters' jump process, and each saccade's landing position is observed
 #! from the landing law of its target. The targets are summed out saccade
 #! by saccade: what a target decides beyond its landing is whether the
@@ -658,6 +734,34 @@ define history_checked[Word : Nat, Letter : Nat, Step : Nat, Saccade : Nat, Time
         let run <- history_weight[Word, Letter, Step, Saccade, Timer](p, line, gaze, transitions, final_wait, landings)
         return D.Ok(weight_value(run[1]))
 ```
+
+### Tests of the likelihood
+
+The tests share two one-letter words centered at 0 and 6, both of log frequency 0, so that both ceilings are 50. In `fixture_params` the timer, each stage and the activation have one step. The means are 250, 100, 50 and 20, and the remaining parameters are $h = 0.6$, $\alpha = 50$, $\beta = 0.75$, a span of 8, $\eta = 0.5$, $\gamma = 1$, $R = 0.9$ and $M = 1.5$, with a landing shift of $0.5 - 0.25d$ and a landing spread of $1 + 0.5d$ at launch distance $d$. Every likelihood below is compared to within $10^{-12}$.
+
+Eight tests score histories of these two words, and `checks/test_reference_values.py` recomputes each value with `swift_enumerated`, which runs the counters once for every sequence of targets and sums the resulting probabilities.
+
+- In the first history both words rise, the timer and the three stages end in turn, the saccade lands at $5.5$ on the second word, and nothing happens for 12 more units. Each word is the target with probability one half, and the landing is mislocated if the saccade was aimed at the first word. The log likelihood is $-35.232006694391124$.
+- A landing at $0.5$ on the first word, which was fixated before, is a refixation. The labile stage that it starts ends after 25 units, and the second word, still rising, pauses during the saccade. The value is $-31.179700202426066$.
+- A labile stage that the timer starts while the previous program is in its nonlabile stage pauses at its last step through that stage and the saccade, and ends after the landing. The value is $-38.1672103393766$.
+- A landing on the first word that was aimed at the second is both a refixation and mislocated, and it takes the factor of the refixation. The value is $-38.8761515234922$.
+- With three timer steps, a mislocated landing resets the timer, which changes the later timer transition that is its last. The value is $-63.19252500951385$.
+- With two timer steps and two labile steps, two saccades carry the timer step and the labile stage from one landing to the next. The value is $-90.88929800982311$.
+- With two execution steps, only the second transition of the execution counter ends the saccade. The value is $-37.24144460682522$.
+- A history without a saccade scores its three transitions and its final interval, with the value $-17.060101665155834$.
+
+Four tests use a second enumeration, `swift_counted`, which takes any line of text and any numbers of steps. The same check file confirms that it reproduces four of the values above.
+
+- With two steps for every counter and a target power of 2, a word peaks and falls, and two saccades are launched from where the eyes are. The value is $-103.73725148614558$.
+- With three words and a target power of $0.5$, a word falls to zero during the second saccade. The value is $-137.4932923315287$.
+- With words of two and three letters, unequal frequencies and an initial gaze on the second word, the value is $-97.57346357791947$. The check file shows that this value changes by more than $0.1$ when the frequency slope or the length exponent is set to zero.
+- With three saccades and a labile stage of two steps, the second landing is read only through the run from the reset counters, which leaves the labile stage past its first step. The value is $-73.69232602531902$.
+
+The remaining tests check refusals and the rule of `landing_labile`. One test checks that each of six parameters outside its range is refused by itself as `InvalidParameters`: a negative spread slope, an infinite timer mean, a timer of no steps, a spread intercept of zero, a negative target power and a negative inhibition. A second checks that a history is refused for a refixation factor of zero, a mislocation factor of zero, a negative wait, a negative final wait, transitions that end no saccade where one landing is given, and a `Timer` of 2 where the timer has one step.
+
+A third test checks that a history is refused as `InvalidHistory` when a transition names counter 6 of six or counter $-1$, and when a wait, the final wait, a landing position or the gaze is infinite or not a number. A fourth checks that a history in which a labile stage ends while the nonlabile stage of the previous program runs is accepted and has probability zero.
+
+The last test reads `landing_labile` at the first landing of three of the histories above. In the first history no labile stage runs at the landing, and the result is `D.None` at the one timer step. In the history with the paused stage the result is step 0. In the history with two saccades, which has two timer steps, the result is `D.None` at timer step 0 and step 1 at timer step 1.
 
 ```qvr
 #! The parameters and line of the hand-valued histories: two one-letter
@@ -875,7 +979,7 @@ define refused_at[Timer : Nat](p : SwiftParams, history : Transition[Fin 6], fin
 #! of zero; a `Timer` other than the number of timer steps; and a negative
 #! final wait. The counters and the chain's states have no binders of
 #! their own: their extents `Word + 4` and `2 Timer Word` are stated in the
-#! types, and `checks/test_reference_values.py` shows that a chain of any
+#! types, and `checks/test_static_extents.py` shows that a chain of any
 #! other number of states is refused before it runs.
 define refusals() : Bool !{} =
     let p <- fixture_params()
@@ -1066,4 +1170,4 @@ test "a landing finds a labile stage only at the timer steps its runs end at" [n
 ## References
 
 - Engbert, R., Nuthmann, A., Richter, E. M., & Kliegl, R. (2005). SWIFT: A dynamical model of saccade generation during reading. *Psychological Review*, 112(4), 777–813. [doi:10.1037/0033-295X.112.4.777](https://doi.org/10.1037/0033-295X.112.4.777)
-- Seelig, S. A., Rabe, M. M., Malem-Shinitski, N., Risse, S., Reich, S., & Engbert, R. (2020). Bayesian parameter estimation for the SWIFT model of eye-movement control during reading. *Journal of Mathematical Psychology*, 95, 102313. [doi:10.1016/j.jmp.2019.102313](https://doi.org/10.1016/j.jmp.2019.102313)
+- Seelig, S. A., Rabe, M. M., Malem-Shinitski, N., Risse, S., Reich, S., & Engbert, R. (2020). Bayesian parameter estimation for the SWIFT model of eye-movement control during reading. *Journal of Mathematical Psychology*, 95, 102313. [doi:10.1016/j.jmp.2019.102313](https://doi.org/10.1016/j.jmp.2019.102313) Preprint: [arXiv:1901.11110v3](https://arxiv.org/abs/1901.11110v3)

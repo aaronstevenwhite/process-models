@@ -9,7 +9,7 @@ The root module re-exports three modules. Each module explains and tests its own
 
 - [`neurodynamics.dynamics`](neurodynamics/dynamics.qvr.md) gives differential equations for interacting regions.
 - [`neurodynamics.synapses`](neurodynamics/synapses.qvr.md) gives the response of a population of neurons to its input.
-- [`neurodynamics.states`](neurodynamics/states.qvr.md) gives the likelihood of a model that switches among discrete states.
+- [`neurodynamics.states`](neurodynamics/states.qvr.md) gives the likelihood of a recording under a model that switches among discrete states.
 
 Two examples use these modules. The [Jansen–Rit example](neurodynamics/examples/jansen_rit.qvr.md) combines synaptic filters into a model of a cortical column, and the [example of dynamic causal modeling](neurodynamics/examples/spm_dcm.qvr.md) pairs the equations of SPM12 for interacting regions with a vascular model from [`fmri`](https://github.com/quivers-dev/timeseries/blob/main/packages/fmri/src/fmri.qvr.md).
 

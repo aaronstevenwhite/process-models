@@ -3,17 +3,19 @@ title: "Text and regions"
 description: "Represents a text as regions of character positions in reading order and finds the region or word at a position."
 ---
 
-An eye tracker reports a character position and a self-paced task reports a button press, but an analysis is stated over units of the text such as words or phrases. This module represents a text as a list of such units and finds the unit, and its word if it has one, at a character position.
+An eye tracker reports a character position and a self-paced task reports a button press, but an analysis is stated over units of the text such as words or phrases. This module represents a text as a sequence of such units, which it holds on one tensor axis in reading order, and finds the unit, and its word if it has one, at a character position.
 
 ## Texts and regions
 
-A `Text` has a direction of reading and a list of regions. A `Region` has an identifier `ident`, an optional word identifier `word`, and the integer character positions from `start` up to but not including `stop`, that is, the half-open interval $[\mathit{start}, \mathit{stop})$.
+A `Text[Count]` has a direction of reading and `Count` regions, which it holds on one tensor axis as a `Region[Fin Count]`. A `Region` has an identifier `ident`, an optional word identifier `word`, and the integer character positions from `start` up to but not including `stop`, that is, the half-open interval $[\mathit{start}, \mathit{stop})$.
 
 A region is whatever unit an analysis uses, such as a word, a phrase or the critical part of a sentence. Since the word identifier is optional, a script that does not mark word boundaries can be divided into regions without a decision about where its words are.
 
-List and number the regions in reading order. A later region then has a larger number in both left-to-right and right-to-left text, though its character positions are smaller in right-to-left text. [`reading.fixations`](reading/fixations.qvr.md) relies on this numbering when it compares the region of a fixation with a target region. The types do not enforce the numbering, the order of the list or $\mathit{start} < \mathit{stop}$, and a region whose `stop` is at most its `start` contains no position.
+Place the regions along the axis in reading order, and number them in that order. A later region then has a larger number in both left-to-right and right-to-left text, though its character positions are smaller in right-to-left text. [`reading.fixations`](reading/fixations.qvr.md) relies on this numbering when it compares the region of a fixation with a target region. The types do not enforce the numbering, the order along the axis or $\mathit{start} < \mathit{stop}$, and a region whose `stop` is at most its `start` contains no position.
 
-`region_of` returns the first region in the list whose interval contains the position, or `D.None` when no region does. The search is `std.data.find` with the half-open interval as its predicate, so that when regions overlap the earlier one in the list is returned. `word_of` returns the word of that region. Its result is `D.None` both when no region contains the position and when the region found has no word, and so it cannot be used to tell these cases apart. Neither function consults the direction of the text, and neither has an effect.
+`region_of[Count]` returns the first region along the axis whose interval contains the position, or `D.None` when no region does. It evaluates the half-open interval at every region, which gives a mask over the axis, and it takes the smallest index at which the mask holds, so that when regions overlap the earlier one in reading order is returned.
+
+`word_of[Count]` returns the word of that region. Its result is `D.None` both when no region contains the position and when the region found has no word, and so it cannot be used to tell these cases apart. Neither function consults the direction of the text, and neither has an effect.
 
 ```qvr
 import std.data as D
@@ -98,14 +100,14 @@ test "the first containing region wins, with its start included and its stop exc
     expect overlap_fixture()
 ```
 
-These tests support the stated behavior for the positions they try. The type checker establishes only that the result of each lookup is optional.
+These tests support the stated behavior for the positions they try. The type checker establishes that the result of each lookup is optional and that a text passed to a lookup at `Count` has `Count` regions, and it establishes nothing about which region is found.
 
 ## Package references
 
-- Engbert, R., Nuthmann, A., Richter, E. M., & Kliegl, R. (2005). SWIFT: A dynamical model of saccade generation during reading. *Psychological Review*, 112(4), 777–813. [doi:10.1037/0033-295X.112.4.777](https://doi.org/10.1037/0033-295X.112.4.777)
-  Cited in [`reading.activation`](reading/activation.qvr.md), [`reading.targeting`](reading/targeting.qvr.md), and [the SWIFT example](reading/examples/swift.qvr.md).
 - Engbert, R., & Krügel, A. (2010). Readers use Bayesian estimation for eye movement control. *Psychological Science*, 21(3), 366–371. [doi:10.1177/0956797610362060](https://doi.org/10.1177/0956797610362060)
   Cited in [`reading.targeting`](reading/targeting.qvr.md).
+- Engbert, R., Nuthmann, A., Richter, E. M., & Kliegl, R. (2005). SWIFT: A dynamical model of saccade generation during reading. *Psychological Review*, 112(4), 777–813. [doi:10.1037/0033-295X.112.4.777](https://doi.org/10.1037/0033-295X.112.4.777)
+  Cited in [`reading.activation`](reading/activation.qvr.md), [`reading.targeting`](reading/targeting.qvr.md), and [the SWIFT example](reading/examples/swift.qvr.md).
 - Just, M. A., Carpenter, P. A., & Woolley, J. D. (1982). Paradigms and processes in reading comprehension. *Journal of Experimental Psychology: General*, 111(2), 228–238. [doi:10.1037/0096-3445.111.2.228](https://doi.org/10.1037/0096-3445.111.2.228)
   Cited in [`reading.links`](reading/links.qvr.md) and [`reading.selfpaced`](reading/selfpaced.qvr.md).
 - McConkie, G. W., & Rayner, K. (1975). The span of the effective stimulus during a fixation in reading. *Perception & Psychophysics*, 17(6), 578–586. [doi:10.3758/BF03203972](https://doi.org/10.3758/BF03203972)
@@ -117,8 +119,8 @@ These tests support the stated behavior for the positions they try. The type che
 - Rayner, K. (1998). Eye movements in reading and information processing: 20 years of research. *Psychological Bulletin*, 124(3), 372–422. [doi:10.1037/0033-2909.124.3.372](https://doi.org/10.1037/0033-2909.124.3.372)
   Cited in [`reading.fixations`](reading/fixations.qvr.md).
 - Reichle, E. D., Warren, T., & McConnell, K. (2009). Using E-Z Reader to model the effects of higher level language processing on eye movements during reading. *Psychonomic Bulletin & Review*, 16(1), 1–21. [doi:10.3758/PBR.16.1.1](https://doi.org/10.3758/PBR.16.1.1)
-  Cited in [the E-Z Reader example](reading/examples/ez_reader.qvr.md).
-- Seelig, S. A., Rabe, M. M., Malem-Shinitski, N., Risse, S., Reich, S., & Engbert, R. (2020). Bayesian parameter estimation for the SWIFT model of eye-movement control during reading. *Journal of Mathematical Psychology*, 95, 102313. [doi:10.1016/j.jmp.2019.102313](https://doi.org/10.1016/j.jmp.2019.102313)
+  Cited in [the E-Z Reader example](reading/examples/ez_reader.qvr.md), [its events](reading/examples/ez_reader_events.qvr.md), and [its simulation](reading/examples/ez_reader_simulation.qvr.md).
+- Seelig, S. A., Rabe, M. M., Malem-Shinitski, N., Risse, S., Reich, S., & Engbert, R. (2020). Bayesian parameter estimation for the SWIFT model of eye-movement control during reading. *Journal of Mathematical Psychology*, 95, 102313. [doi:10.1016/j.jmp.2019.102313](https://doi.org/10.1016/j.jmp.2019.102313) Preprint: [arXiv:1901.11110v3](https://arxiv.org/abs/1901.11110v3)
   Cited in [`reading.activation`](reading/activation.qvr.md), [`reading.targeting`](reading/targeting.qvr.md), and [the SWIFT example](reading/examples/swift.qvr.md).
 
 ### Software

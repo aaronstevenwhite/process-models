@@ -5,7 +5,7 @@ description: "Second-order synaptic filters that turn firing rates into membrane
 
 A model of a cortical circuit must say how a population of neurons responds to the spikes that arrive at it. Neural mass models describe the mean activity of a large population in place of the activity of each neuron. In the model of [Jansen and Rit (1995)](https://doi.org/10.1007/BF00199471), a population is characterized by two operations: a synapse converts the rate at which spikes arrive into a mean membrane potential, and the population converts its potential into a firing rate of its own.
 
-This module defines both operations. We follow the formulation of [Aburn et al. (2012, eqs. 1–3)](https://doi.org/10.3389/fphys.2012.00331), whose equations 1 and 2 give the synaptic filters and whose equation 3 gives the sigmoid.
+This module defines both operations. We follow the formulation of [Aburn et al. (2012, Eqs. 1 to 3)](https://doi.org/10.3389/fphys.2012.00331), whose Eqs. 1 and 2 give the synaptic filters and whose Eq. 3 gives the sigmoid.
 
 ## From firing rate to potential
 
@@ -21,7 +21,7 @@ $$\ddot v = H \kappa r - 2\kappa \dot v - \kappa^2 v,$$
 
 and so a filter can be simulated from two numbers, $v$ and $\dot v$, without storing past input. The record `FilterState` holds this pair as `voltage` and `velocity`, and the record `Synapse` holds $H$ and $\kappa$ as `gain` and `rate`.
 
-Four functions operate on these records. `impulse` returns $h$ at a lag, which is zero for a negative lag, and `acceleration` returns $\ddot v$. `filter_rate` returns the time derivative of the filter state, $(\dot v, \ddot v)$, in the form that an integrator expects. `drive_rate` returns the contribution of the input alone, $(0, H\kappa r)$, for models in which part of the input is noise.
+Four functions evaluate these equations at a point. `impulse` returns $h$ at a lag, which is zero for a negative lag, and `acceleration` returns $\ddot v$. `filter_rate` returns the time derivative of the filter state, $(\dot v, \ddot v)$, in the form that an integrator expects. `drive_rate` returns the contribution of the input alone, $(0, H\kappa r)$, for models in which part of the input is noise.
 
 The module fixes no units, so the gain carries the unit of the potential and the rate constant the inverse of the unit of time. It also assumes without checking that the gain and the rate constant are positive. With a rate constant that is not positive, the equations still evaluate, but the response no longer returns to rest.
 
@@ -35,7 +35,7 @@ where $v_0$ is the potential at which the rate is $m/2$ and $\rho$ sets the slop
 
 `firing_rate` calls the builtin `sigmoid`, which evaluates the logistic function without overflow at large potentials of either sign.
 
-The block below defines the three records and the five functions. All of the functions are pure, and none has a failure case.
+The first block below defines the three records and these five functions. None of the functions has an effect or a failure case.
 
 ```qvr
 export record Synapse {gain : Real, rate : Real}
@@ -64,6 +64,10 @@ export define drive_rate(synapse : Synapse, drive : Real) : FilterState !{} =
     return {voltage = 0.0, velocity = synapse.gain * synapse.rate * drive}
 ```
 
+A sixth function integrates the filter. `impulse_response[Time]` starts from the state that a unit impulse leaves behind, $(0, H\kappa)$, which is `drive_rate` at a drive of one, and it integrates `filter_rate` with no further input. It returns the filter state at each of `times`, where the first time is the time of the impulse and the potential at each later time approximates $h$ at the elapsed lag. The integration uses the `tsit5` method of the builtin `odeint` with a relative tolerance of $10^{-10}$ and an absolute tolerance of $10^{-12}$, and the function has no effect and does not check its grid of times.
+
+The block below defines `impulse_response`.
+
 ```qvr
 export define impulse_response[Time : Nat](synapse : Synapse, times : Real[Fin Time]) : FilterState[Fin Time] !{} =
     let kicked <- drive_rate(synapse, 1.0)
@@ -77,7 +81,9 @@ where
 
 With $m = 5$, $v_0 = 6$, and $\rho = 0.56$, the rate is $2.5$ at the midpoint. Since $\sigma(x) + \sigma(-x) = 1$ for the logistic function $\sigma$, rates at equal distances on either side of the midpoint sum to the maximum.
 
-The test below checks the value at the midpoint exactly, and it checks that the rate is exactly $0$ and exactly $5$ at potentials of $-10^6$ and $10^6$, where the logistic function saturates in double precision. The property then checks the sum of mirrored rates to within $10^{-12}$ for 100 drawn integer offsets. A misplaced midpoint or a negative slope would fail these checks, but the mirrored sum holds for any slope. The last test thus fixes the magnitude of $\rho$: with a maximum of $5$, a midpoint of $6$ and $\rho = 0.56$, the rate one millivolt above the midpoint must equal $5/(1 + e^{-0.56}) \approx 3.1823$ to within $10^{-12}$.
+The test below checks the value at the midpoint exactly, and it checks that the rate is exactly $0$ and exactly $5$ at potentials of $-10^6$ and $10^6$, where the logistic function saturates in double precision. The property then checks the sum of mirrored rates to within $10^{-12}$ for 100 drawn integer offsets. A misplaced midpoint or a negative slope would fail these checks, but the mirrored sum holds for any slope.
+
+The second test of the block thus fixes the magnitude of $\rho$. With a maximum of $5$, a midpoint of $6$, and $\rho = 0.56$, the rate at a potential of $7$, one unit above the midpoint, must equal $5/(1 + e^{-0.56}) \approx 3.1823$ to within $10^{-12}$.
 
 ```qvr
 define logistic_bounds() : Bool !{} =
@@ -110,7 +116,9 @@ test "the rate one millivolt above the midpoint follows the slope of the logisti
 
 An external drive enters a synaptic filter only through the derivative of its velocity, where it has the coefficient $H\kappa$. Adding a drive $d$ to the input thus adds `drive_rate` of $d$ to the two derivatives.
 
-The property below checks this on drawn integer states and inputs, with $H = 3.25$ and $\kappa = 100$, values at which the arithmetic is exact and the comparison can be an equality. Since the state is the same on both sides of the comparison, the property constrains the coefficient of the input and leaves the two damping terms unconstrained. The test after it fixes them. At potential $2$, velocity $3$ and input $5$, the voltage rate is $3$ and the velocity rate is $100(16.25 - 6 - 200) = -18975$, and since $\kappa = 100$ the comparison separates $\kappa$ from $\kappa^2$. The [Jansen–Rit example](examples/jansen_rit.qvr.md) also integrates a filter against closed-form solutions.
+The property below checks this on drawn integer states and inputs, with $H = 3.25$ and $\kappa = 100$, values at which the arithmetic is exact and the comparison can be an equality. Since the state is the same on both sides of the comparison, the property constrains the coefficient of the input and leaves the two damping terms unconstrained.
+
+The test after it fixes them. At potential $2$, velocity $3$, and input $5$, the voltage rate is $3$ and the velocity rate is $100(16.25 - 6 - 200) = -18975$, and since $\kappa = 100$ the comparison separates $\kappa$ from $\kappa^2$. The [Jansen–Rit example](examples/jansen_rit.qvr.md) also integrates a filter and compares it with closed-form solutions.
 
 ```qvr
 define added_drive(v : Int, w : Int, x : Int, d : Int) : Bool !{} =
@@ -133,6 +141,8 @@ define damped_filter() : Bool !{} =
 test "the damping terms of a filter scale with the rate constant and its square" [numbers=float64] =
     expect damped_filter()
 ```
+
+The last test compares the two descriptions of the impulse response. With $H = 3.25$ and $\kappa = 100$, it integrates the filter with `impulse_response` from the impulse at time zero, and it compares the potential at $0.005$, $0.01$, and $0.03$ with `impulse` at the same lags. The largest of the three absolute differences must be at most $10^{-8}$, which supports the claim that $h$ solves the differential equation at these three lags and these parameters.
 
 ```qvr
 define kernel_agreement() : Real !{} =

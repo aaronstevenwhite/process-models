@@ -3,19 +3,23 @@ title: "Simulating E-Z Reader"
 description: "Validates the inputs of E-Z Reader 10, runs its events within a budget of events, and returns the fixations in temporal order, with the stage timing checked at fixed draws."
 ---
 
-The fixations that [E-Z Reader](ez_reader.qvr.md) produces on a line of words follow from applying the earliest of [its events](ez_reader_events.qvr.md) repeatedly until the last word has been integrated. This module validates the inputs, runs the events within a fixed budget, and collects the fixations that they end.
+The fixations that [E-Z Reader](ez_reader.qvr.md), the model of [Reichle et al. (2009)](https://doi.org/10.3758/PBR.16.1.1), produces on a line of words follow from applying the earliest of [its events](ez_reader_events.qvr.md) repeatedly until the last word has been integrated. This module validates the inputs, runs the events within a fixed budget, and collects the fixations that they end.
 
 ## Running the simulation
 
-`simulate` takes the parameters, a tensor of words, and the initial gaze position, and its static argument `Event` is the largest number of events that the run may take. `simulate` draws the six components of the noise independently on the plate of `Event` events, and it passes the resulting packets to `run_with`, which has no effect and which the tests below also call with fixed packets. The run is a `scan` along the packets, one for each step. A step applies the next event, unless the last word has already been integrated, in which case it leaves the state unchanged and does not use its packet. `simulate` can thus be used within a larger probabilistic program.
+`simulate` is a program that takes the parameters, a tensor of words, and the initial gaze position, and its static argument `Event` is the largest number of events that the run may take. It draws the six components of the noise independently on the plate of `Event` events: three gamma multipliers with the shape of [`gamma_shape`](ez_reader.qvr.md#durations) and mean one, two uniform numbers on the unit interval, and a standard normal landing error. It then assembles the draws into packets with `packed` of [the events](ez_reader_events.qvr.md#the-next-event) and passes them to `run_with`. Since `simulate` is a program, it can be called within a larger probabilistic program.
+
+`run_with` has the empty effect row, and the tests below also call it with fixed packets. Its run is a `scan` of the step `advance` along the packets, one packet for each step. `advance` applies the next event, unless the last word has already been integrated, in which case it resets `emitted`, leaves the rest of the state unchanged, and does not use its packet. A run that is finished before its budget is spent thus still consumes the remaining packets.
 
 An event ends at most one fixation, and so a run ends at most `Event` fixations. `collect` compacts the fixations that the scanned states ended into the leading slots of a zero-filled tensor, in temporal order, so that the first `recorded` slots of the result hold the fixations and the remaining slots hold zeros. Each fixation ends at the launch of the next saccade, except for the last fixation of a completed run, which ends when the last word is integrated.
 
-The `status` of the result is one of three values. `Completed` means that the last word was integrated, and `end_time` is then the time of that event. `EventLimit` means that the run took `Event` events without integrating the last word, in which case the fixation in progress is omitted and `end_time` is the time of the last event taken. `InvalidInput` means that `run_with` refused the input before any event, and the result then records no fixation.
+The `status` of the result is one of three values. `Completed` means that the last word was integrated, and `end_time` is then the time of that event. `EventLimit` means that the run took `Event` events without integrating the last word, in which case the fixation in progress is omitted and `end_time` is the time of the last event taken.
+
+`InvalidInput` covers two cases. In the first, `run_with` refused the input before any event, and the result then records no fixation and has an `end_time` of zero. In the second, the last state of the run records an event that [the events](ez_reader_events.qvr.md#the-next-event) refused because a timer named no word. `collect` then keeps the fixations that ended before the refusal, and `end_time` is the time of the refused event.
 
 The input is invalid if there are no words, if the gaze or a parameter is not finite, or if a parameter lies outside its range. In the notation of [E-Z Reader](ez_reader.qvr.md), $\alpha_1$, $\Delta$, $\Omega_2$, and the mean or fixed durations of the attention shift, the two motor stages, and the flight must be positive, $\varepsilon$ must be at least one, and the remaining parameters other than $\Omega_1$ must be nonnegative. A word is invalid if it has no present letter, a present letter that is not finite, a center, log frequency, or mean integration time that is not finite, a lexical mean or mean integration time that is not positive, or a probability outside $[0, 1]$.
 
-The block below defines the result, the checks, `collect`, the step `advance`, `run_with`, and `simulate`.
+The block below defines the result, the checks, `collect`, the step `advance`, `run_with`, and `simulate`. `check_word` and `valid_params` are private, and each of the exported definitions other than `simulate` has the empty effect row.
 
 ```qvr
 import reading.examples.ez_reader as Z
@@ -89,6 +93,7 @@ export define run_with[Event : Nat, Count : Nat, Letter : Nat](p : Z.Params, wor
         collect[Event](start, states)
 
 object Run : FinSet 1
+object FirstDuration : Real 1
 
 #! E-Z Reader as a program: each of the six components of the noise is
 #! drawn independently on the plate of `Event` events (three gamma
@@ -115,9 +120,11 @@ To combine a simulated scanpath with other recordings, each fixation can be repr
 
 ## Examples
 
-The first three tests call `run_with` with the fixed packet of [the events](ez_reader_events.qvr.md#examples), so that every duration equals its mean, no word is guessed or refixated, and no integration fails. In the first two, the line has two one-letter words seven characters apart, and the gaze starts on the first.
+The first three tests call `run_with` with the fixed packet `unit_draws` of [the fixtures](ez_reader_fixtures.qvr.md), which the tests of [the events](ez_reader_events.qvr.md#examples) also use, so that every duration equals its mean, no word is guessed or refixated, and no integration fails. In the first two, the line has two one-letter words seven characters apart, and the gaze starts on the first.
 
-The first saccade is launched after 50 ms of delay, 98 ms for the familiarity check $L_1$, 125 ms for the labile stage $M_1$, and 25 ms for the nonlabile stage $M_2$, that is, at $50 + 98 + 125 + 25 = 298$ ms, and the second fixation begins 25 ms later at the center of the second word. This launch is the seventh event. A run of six events thus ends at 273 ms and records no fixation, a run of seven records the first fixation and stops at the limit, and a run of forty is completed with two fixations. For the second fixation the test checks the word, the onset, and the location. It also checks the duration, $98 \cdot 1.15^7 - 51 \approx 209.68$ ms, and the time at which the run ends, $222.5 + 98 \cdot 1.15^7 + 49.5$ ms, each to within $10^{-9}$.
+The first saccade is launched after 50 ms of delay, 98 ms for the familiarity check $L_1$, 125 ms for the labile stage $M_1$, and 25 ms for the nonlabile stage $M_2$, that is, at $50 + 98 + 125 + 25 = 298$ ms, and the second fixation begins 25 ms later at the center of the second word. This launch is the seventh event.
+
+A run of six events thus ends at 273 ms and records no fixation, a run of seven records the first fixation and stops at the limit, and a run of forty is completed with two fixations. For the second fixation the test checks the word, the onset, and the location. It also checks the duration, $98 \cdot 1.15^7 - 51 \approx 209.68$ ms, and the time at which the run ends, $222.5 + 98 \cdot 1.15^7 + 49.5$ ms, each to within $10^{-9}$.
 
 The third test reads three one-letter words five characters apart. Each saccade is shorter than the preferred length of seven characters, and so it lands beyond its target by a systematic error that shrinks with the duration of the fixation from which it is launched. The test compares the locations of the second and third fixations, to within $10^{-9}$, with the [landing position](ez_reader.qvr.md#saccades) that those durations give when the random error is zero, and the second saccade is launched from a fixation that begins after time zero.
 
@@ -179,15 +186,21 @@ test "a saccade's systematic error depends on the duration of the fixation it is
     expect short_saccades_fixture()
 ```
 
-The next three tests check the validation of `run_with`. The fourth test passes it four inputs: an empty line, a word whose only present letter is infinite, an infinite gaze, and a word with one finite letter and an infinite padded letter. The first three are refused, and the fourth is accepted, with the status `EventLimit` under a budget of zero events.
+The fourth, fifth, and sixth tests check the validation of `run_with`. The fourth test passes it four inputs: an empty line, a word whose only present letter is infinite, an infinite gaze, and a word with one finite letter and an infinite padded letter. The first three are refused, and the fourth is accepted, with the status `EventLimit` under a budget of zero events.
 
 The fifth test refuses a word whose probability of failure is $1.5$ or $-0.5$. The sixth accepts the default parameters with a `return_to_source` of one, and it refuses a labile mean of zero, an acuity of $0.5$, an infinite flight time, and a `return_to_source` of $1.5$ or $-0.5$.
 
 The next four tests draw `simulate` itself on the line of the first two tests. The first fixation ends at the first launch, after the fixed delay of 50 ms and the stages $L_1$, $M_1$, and $M_2$, unless the second word is integrated before that launch, which a normal approximation gives a probability near $2 \times 10^{-4}$. The gamma multipliers of the three stages have mean one and variance $0.22^2$, and so the duration has mean 298 ms and variance $0.0484\,(98^2 + 125^2 + 25^2) = 1251.3336$, that is, a standard deviation of $35.374$ ms. The seventh test requires one seeded run of at most 60 events to be completed with a first fixation within $141.5$ ms, or four standard deviations, of that mean.
 
-The eighth, ninth, and tenth tests each average one summary over 200 runs of at most 40 events, which a scan makes one at a time under a fixed seed. The summaries are the duration of the first fixation, its squared deviation from 298 ms, and the squared distance of the second fixation from the center of the second word. A saccade of seven characters, the preferred length, has no systematic error and a random error with standard deviation $0.5 + 0.15 \cdot 7 = 1.55$, and so the third summary has mean $1.55^2 = 2.4025$. Each average must lie within four standard errors of its mean, that is, within $10.006$, $518.5$, and $0.961$.
+The eighth, ninth, and tenth tests each average one summary over 200 runs of at most 40 events, which a scan makes one at a time under a fixed seed. The summaries are the duration of the first fixation, its squared deviation from 298 ms, and the squared distance of the second fixation from the center of the second word. A saccade of seven characters, the preferred length, has no systematic error and a random error with standard deviation $0.5 + 0.15 \cdot 7 = 1.55$, and so the third summary has mean $1.55^2 = 2.4025$.
 
-The last test repeats the run of the first two tests with two numbers of the packets changed. The first launch, which is the seventh event, takes a landing error of 2, and so the eyes land at $7 + 2 \cdot 1.55 = 10.1$ at 323 ms, $3.1$ characters from the center of the second word, where the probability of a refixation is $0.05 \cdot 3.1 = 0.155$. With a uniform number of $0.16$ at the landing, which is the eighth event, no refixation is programmed, and the run is completed with two fixations. With $0.15$, $M_1$ of a refixation ends at $323 + 125 = 448$ ms and $M_2$ at 473 ms, where the second fixation ends after 150 ms, and a third fixation on the second word begins at 498 ms.
+Each average must lie within four standard errors of its mean, that is, within $10.006$, $518.5$, and $0.961$. The comment above the three tests derives these tolerances from the standard deviations of a single run, and `test_simulation_moments` of `checks/test_reference_values.py` recomputes the variance and the three tolerances with the Python standard library.
+
+The eleventh test repeats the run of the first two tests with two numbers of the packets changed. The first launch, which is the seventh event, takes a landing error of 2, and so the eyes land at $7 + 2 \cdot 1.55 = 10.1$ at 323 ms, $3.1$ characters from the center of the second word, where the probability of a refixation is $0.05 \cdot 3.1 = 0.155$. With a uniform number of $0.16$ at the landing, which is the eighth event, no refixation is programmed, and the run is completed with two fixations. With $0.15$, $M_1$ of a refixation ends at $323 + 125 = 448$ ms and $M_2$ at 473 ms, where the second fixation ends after 150 ms, and a third fixation on the second word begins at 498 ms.
+
+`test_refixation_brackets` of the same checks file recomputes the probability and confirms that a doubled or a halved slope would put it outside the interval between the two numbers.
+
+The last test passes `collect` a single state whose `refused` holds `UnnamedWord(3)`, and it checks that the result has the status `InvalidInput`.
 
 ```qvr
 define invalid_fixture() : Bool !{} =
@@ -272,7 +285,7 @@ define first_duration[Event : Nat](path : Scanpath[Event]) : Real !{} =
             let never <- M.inf()
             return never
 
-program seeded_first() : Run -> Run
+program seeded_first() : Run -> FirstDuration
     let p <- Z.default_params()
     let first <- F.fixture_word(0.0, 0.0, 0.0)
     let second <- F.fixture_word(7.0, 0.0, 0.0)
