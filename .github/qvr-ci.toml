@@ -1,0 +1,48 @@
+[release]
+repository = "aaronstevenwhite/process-models"
+branch = "main"
+publisher = "did:plc:34mbm5v3umztwvvgnttvcz6e"
+index = "did:plc:34mbm5v3umztwvvgnttvcz6e"
+handle = "aaronstevenwhite.io"
+version = "0.1.0"
+workspace = "process_models"
+exact_members = false
+display_name = "Process models"
+description = "QVR packages for models of evidence accumulation in choice, eye movements in reading, and interacting brain regions."
+
+[bootstrap.clocks]
+repository = "quivers-dev/timeseries"
+commit = "2d929c70245a6697e50e7c6d5791e301b8c2e28c"
+path = "packages/clocks"
+
+[bootstrap.timecourse]
+repository = "quivers-dev/timeseries"
+commit = "2d929c70245a6697e50e7c6d5791e301b8c2e28c"
+path = "packages/timecourse"
+
+[bootstrap.convolution]
+repository = "quivers-dev/timeseries"
+commit = "2d929c70245a6697e50e7c6d5791e301b8c2e28c"
+path = "packages/convolution"
+
+[bootstrap.observation]
+repository = "quivers-dev/timeseries"
+commit = "2d929c70245a6697e50e7c6d5791e301b8c2e28c"
+path = "packages/observation"
+
+[bootstrap.chronometry]
+repository = "quivers-dev/timeseries"
+commit = "2d929c70245a6697e50e7c6d5791e301b8c2e28c"
+path = "packages/chronometry"
+
+[bootstrap.fmri]
+repository = "quivers-dev/timeseries"
+commit = "2d929c70245a6697e50e7c6d5791e301b8c2e28c"
+path = "packages/fmri"
+
+[checks]
+workflow = "check.yml"
+systems = ["ubuntu-latest", "macos-15"]
+
+[source]
+packages = ["examples/accumulator_deadline"]

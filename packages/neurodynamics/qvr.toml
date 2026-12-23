@@ -1,0 +1,11 @@
+[package]
+name = "neurodynamics"
+version = "0.1.0"
+quivers = ">=0.97"
+modules = ["neurodynamics", "neurodynamics.dynamics", "neurodynamics.synapses", "neurodynamics.states"]
+description = "Neural state models, from interacting regions and neural masses to switching states, that any measurement model can read."
+source = "src"
+examples = ["jansen_rit", "spm_dcm"]
+
+[dependencies]
+fmri = { version = "0.1.0", package = "@did:plc:f5ikyd5ukm7tugfwrqb5mbpq/fmri" }
