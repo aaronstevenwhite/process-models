@@ -3,9 +3,9 @@ title: "The Jansen–Rit cortical column"
 description: "Builds and integrates the three-population Jansen–Rit column with a time-varying external drive."
 ---
 
-This example integrates the response of a cortical column to a drive that varies from moment to moment. [Jansen and Rit (1995)](https://doi.org/10.1007/BF00199471) model a column as three populations: pyramidal cells, whose activity dominates the electroencephalogram, and the excitatory (spiny stellate) and inhibitory interneurons that they project to and receive input from.
+The response of a cortical column to a drive that varies from moment to moment has no closed form, and it must be integrated numerically, whether the drive is a known function of time or includes noise. In the account that [Aburn et al. (2012)](https://doi.org/10.3389/fphys.2012.00331) give of the model of [Jansen and Rit (1995)](https://doi.org/10.1007/BF00199471), a column has three populations: pyramidal cells, excitatory interneurons, and inhibitory interneurons. The activity of the pyramidal cells is most closely associated with the electroencephalogram ([Aburn et al., 2012](https://doi.org/10.3389/fphys.2012.00331)). The code names the population of excitatory interneurons `stellate`, and we call its cells stellate cells below.
 
-This example builds that model from the [synaptic filters](../synapses.qvr.md) and integrates it under a deterministic drive. We follow the form that [Aburn et al. (2012, eqs. 4–8)](https://doi.org/10.3389/fphys.2012.00331) give the model: four second-order filters, written as a first-order system with eight components.
+This example builds that model from the [synaptic filters](../synapses.qvr.md) and integrates it under a deterministic drive and under a drive with white noise. We follow the form that [Aburn et al. (2012, Eqs. 4 to 8)](https://doi.org/10.3389/fphys.2012.00331) give the model: four second-order filters, written as a first-order system with eight components.
 
 ## The column equations
 
@@ -20,9 +20,9 @@ $$
 
 Here, each $x$ is a potential together with its velocity, $F_e$ and $F_i$ are the excitatory and inhibitory filters (`filter_rate` in the synapse module), and $S$ is the sigmoid (`firing_rate`). The constants $c_1$ to $c_4$ are the strengths of the connections, in the order `to_stellate`, `from_stellate`, `to_interneuron`, and `from_interneuron`. Input from outside the column can reach the stellate cells ($d_s$), the pyramidal cells ($d_p$), or both, and the record `ColumnDrive` holds one rate for each.
 
-`cortical_column_parameters` returns the values in Table 1 of Aburn et al. (2012), with potentials in millivolts and time in seconds. The two gains are $3.25$ and $22$ millivolts, the two rate constants are $100$ and $50$ per second, and the connection strengths are $135$, $108$, $33.75$, and $33.75$. The sigmoid has its midpoint at $6$ millivolts and a slope of $0.56$ per millivolt, and its maximum of $5$ per second is twice the half-maximum rate $e_0 = 2.5$ that the table lists.
+`cortical_column_parameters` returns the values in Table 1 of [Aburn et al. (2012)](https://doi.org/10.3389/fphys.2012.00331), with potentials in millivolts and time in seconds. The two gains are $3.25$ and $22$ millivolts, the two rate constants are $100$ and $50$ per second, and the connection strengths are $135$, $108$, $33.75$, and $33.75$. The sigmoid has its midpoint at $6$ millivolts and a slope of $0.56$ per millivolt, and its maximum of $5$ per second is $2e_0$, where the table lists $e_0 = 2.5$ per second as half the maximum rate.
 
-The block below defines the records for the parameters, the state, and the drive, along with three functions. `pyramidal_voltage` returns $v_p$, and `column_rates` returns the derivatives of the eight components of the column state. If the external drive includes noise, `drive_rates` returns the coefficients with which the noise enters those components.
+The block below defines the records for the parameters, the state, and the drive, along with three functions. `pyramidal_voltage` returns $v_p$, and `column_rates` returns the derivatives of the eight components of the column state. `drive_rates` returns the coefficients with which noise in the external drive enters those components.
 
 ```qvr
 import neurodynamics.synapses as S
@@ -61,6 +61,8 @@ define drive_rates(p : ColumnParameters, drive : ColumnDrive) : ColumnState !{} 
 
 For a deterministic drive, `column_trajectory` takes a function from time to the two drive rates and integrates `column_rates` with the builtin `odeint`. The time grid must be nonempty and strictly increasing or strictly decreasing, and the initial state is the state at its first time. The adaptive Tsit5 solver evaluates the drive at intermediate stages and returns one column state for each requested time.
 
+The block below defines `column_trajectory`, which has no effect and does not check the grid.
+
 ```qvr
 define column_trajectory[Time : Nat](
     p : ColumnParameters, initial : ColumnState, times : Real[Fin Time],
@@ -72,6 +74,14 @@ where
         let drive <- drive_at(time)
         column_rates(p, state, drive)
 ```
+
+## A noisy drive
+
+When the drive includes noise, the column follows a stochastic differential equation. `column_path[Step, Time]` integrates it for a constant drive to which two independent white noises are added, one to the stellate drive and one to the pyramidal drive, each scaled by the corresponding field of `noise`. The noises enter the eight components with the coefficients that `drive_rates` returns, and so they act on the two driven velocities only. Row $k$ of the table `innovations` holds the two standard normal draws of step $k$, and the builtin `sdeint` turns them into the increments of the two noises.
+
+`column_path` is a function of its innovations and has no effect. `noisy_column[Step, Time]` is the stochastic column as a program. It samples the innovations of the two noises as latent standard normal variables on the plate of `Step` steps and returns the path that `column_path` computes from them. A program that needs a column with a noisy drive can thus draw `noisy_column`, and a test that needs a fixed path can pass a table to `column_path`.
+
+`stellate_power` returns the mean square of the stellate potential over the second half of a path, which estimates the stationary variance of that potential when its mean is zero. The block below defines `column_path`, `noisy_column`, `stellate_power`, and the private `paired`, which arranges the two vectors of draws as the rows of one table.
 
 ```qvr
 object Column : FinSet 1
@@ -94,16 +104,26 @@ where
         let pyramidal <- drive_rates(p, pyramidal_noise)
         return [stellate, pyramidal]
 
-#! The mean square stellate potential over the second half of the times,
-#! along the path that `innovations` drive.
-define stellate_power[Step : Nat, Time : Nat](
+#! The stochastic column: the standard normal innovations of the two white
+#! noises are drawn as latents on the plate of `Step` steps, and the column
+#! path is the one they drive.
+program noisy_column[Step : Nat, Time : Nat](
     p : ColumnParameters, initial : ColumnState, times : Real[Fin Time], drive : ColumnDrive, noise : ColumnDrive,
-    first : Real[Fin Step], second : Real[Fin Step],
-) : Real !{} =
-    let innovations = for k : Fin Step, j : Fin 2. select(j == 0, first[k], second[k])
-    let path <- column_path[Step, Time](p, initial, times, drive, noise, innovations)
+) : Column -> Column
+    let first : Step <- sample Normal(loc=0.0, scale=1.0)
+    let second : Step <- sample Normal(loc=0.0, scale=1.0)
+    let innovations <- paired(first, second)
+    let path <- column_path(p, initial, times, drive, noise, innovations)
+    return path
+
+#! The innovations of the two noises at each step, as the rows of one table.
+define paired[Step : Nat](first : Real[Fin Step], second : Real[Fin Step]) : Real[Fin Step, Fin 2] !{} =
+    return for k : Fin Step, j : Fin 2. select(j == 0, first[k], second[k])
+
+#! The mean square stellate potential over the second half of a path.
+define stellate_power[Time : Nat](path : ColumnState[Fin Time]) : Real !{} =
     let voltages = map(path, state -> state.stellate.voltage)
-    let later = for t : Fin Time. real(2 * int(t) >= length(times))
+    let later = for t : Fin Time. real(2 * int(t) >= length(path))
     return sum(later * voltages * voltages) / sum(later)
 ```
 
@@ -113,7 +133,7 @@ The first test checks the derivatives at a state where they can be computed by h
 
 The test compares all four accelerations and three entries of `drive_rates` with their exact values. Since every potential and velocity is zero at this state, the test constrains the connection strengths and the coefficient of the input, and it leaves the damping terms of the filters to the trajectory test below.
 
-The excitatory impulse response peaks at $1/\kappa = 0.01$ seconds with height $3.25/e \approx 1.196$ millivolts, and it is zero before the input. The second test compares the response at $0.01$ seconds with this height to within $10^{-14}$, and the third checks that the response at a lag of $-0.01$ seconds is zero to within $10^{-15}$. The fourth locates the maximum by checking that the responses at $0.009$ and $0.011$ seconds are both lower than the response at $0.01$ seconds. The fifth checks that the response before the drive is exactly zero.
+The excitatory impulse response peaks at $1/\kappa = 0.01$ seconds with height $3.25/e \approx 1.196$ millivolts, and it is zero before the drive. The second test compares the response at $0.01$ seconds with this height to within $10^{-14}$, and the third checks that the response at a lag of $-0.01$ seconds is zero to within $10^{-15}$. The fourth locates the maximum by checking that the responses at $0.009$ and $0.011$ seconds are both lower than the response at $0.01$ seconds. The fifth checks that the response before the drive is exactly zero.
 
 ```qvr
 define stationary_fixture() : Bool !{} =
@@ -153,7 +173,15 @@ The trajectory test disconnects the populations by setting the four connection s
 
 The stellate filter starts at potential $2$ and velocity $0$ under the quadratic input $4 + 4s + s^2$, for which its potential is $2 + s^2$. The pyramidal excitation is unforced and starts at potential $3$ and velocity $-1$, and so its potential is $(3 + 2s)e^{-s}$. The test compares the integrated state with the first solution at $s = 0.2$ and $s = 0.5$ to within $10^{-7}$, and with the second at $s = 0.5$ to within $10^{-5}$.
 
-This test exercises the damping terms that the first test does not reach, though at $\kappa = 1$ it cannot distinguish $\kappa$ from $\kappa^2$ in those terms. A test in [`neurodynamics.synapses`](../synapses.qvr.md) separates the two at $\kappa = 100$. No test in this example integrates the coupled column at the parameters of Table 1, and so the behavior of the coupled column at those parameters remains unchecked here.
+The trajectory test exercises the damping terms that the first test does not reach, though at $\kappa = 1$ it cannot distinguish $\kappa$ from $\kappa^2$ in those terms. A test in [`neurodynamics.synapses`](../synapses.qvr.md) separates the two at $\kappa = 100$.
+
+The last three tests of the block check the noisy column, again with the populations disconnected and with unit gain and unit rate constant. The first of them passes one row of innovations, $(z, -z)$ with $z = 1.5$, for a single step of $0.25$ from rest, with noise scales of 2 and 3. The increment of each noise is then $\sqrt{0.25}\,z = 0.5z$ in size, and the test requires the stellate velocity to be $2 \times 0.5z$ and the pyramidal excitatory velocity to be $-3 \times 0.5z$ exactly, with the stellate potential and the interneuron velocity still at zero.
+
+The second of them draws one step of `noisy_column` under a fixed seed, with the same step and noise scales. Dividing the two driven velocities by their scales and by $0.5$ recovers the two draws of that step, and the test requires the recovered draws to differ. It thus checks that the two noises are separate draws, which a program that passed one draw to both would fail.
+
+The third of them draws `noisy_column` under a fixed seed, with a noise of scale 2 on the stellate drive, for 160000 steps of $0.05$. In continuous time the stationary variance of the stellate potential is 1, and at this step the variance of the discretized chain is $1.0263153458419736$. The test requires the mean square over the last 80000 steps to lie within $0.1433$ of that value, which is four times its standard error of $0.0358$. `checks/test_reference_values.py` computes the variance and the standard error. A noise scale 10% too large would give a variance of $1.2418$, and the same file confirms that this value lies outside the tolerance.
+
+No test in this example integrates the coupled column at the parameters of Table 1.
 
 ```qvr
 define trajectory_example() : Bool !{} =
@@ -202,6 +230,27 @@ define one_step(z : Real) : Bool !{} =
 test "one noisy step moves each driven velocity by its noise scale times the Brownian increment" [numbers=float64] =
     expect one_step(1.5)
 
+define both_noises() : ColumnDrive !{} =
+    return {stellate = 2.0, pyramidal = 3.0}
+
+#! One step of 0.25 of the stochastic column from rest, under noises of
+#! scale 2 on the stellate drive and 3 on the pyramidal drive. As in
+#! `one_step`, the stellate velocity is 2 * 0.5 times the stellate draw and
+#! the pyramidal velocity 3 * 0.5 times the pyramidal draw, so the two
+#! recovered draws are returned; for independent draws they differ.
+program noisy_step() : Column -> Column
+    let params <- disconnected()
+    let initial <- rest()
+    let drive <- quiet()
+    let noise <- both_noises()
+    let path <- program noisy_column[1, 2](params, initial, [0.0, 0.25], drive, noise)
+    let after = path[1]
+    let gap = abs(after.stellate.velocity / 1.0 - after.pyramidal_excitation.velocity / 1.5)
+    return gap
+
+test "the stellate and pyramidal noises of the stochastic column are separate draws" [numbers=float64, seed=37] =
+    expect noisy_step() > 1e-6
+
 define quiet() : ColumnDrive !{} =
     return {stellate = 0.0, pyramidal = 0.0}
 
@@ -211,24 +260,21 @@ define stellate_noise() : ColumnDrive !{} =
 define long_grid() : Real[Fin 160001] !{} =
     return for t : Fin 160001. 0.05 * real(t)
 
-object Steps : FinSet 160000
-
 #! The disconnected column under a noisy stellate drive, its innovations
-#! drawn as latents of the program.
+#! drawn as latents of `noisy_column`.
 #! At step 0.05 the Euler-Maruyama chain's stationary variance is
 #! 1.0263153458419736 (a discrete Lyapunov equation), and the mean square
 #! over the last 80000 steps has standard error 0.0358 (exact Gaussian
 #! autocovariances); the tolerance is four standard errors, so a noise
-#! scale 10% too large (variance 1.2418) fails.
+#! scale 10% too large (variance 1.2418) fails (checks/test_reference_values.py).
 program stationary_power() : Column -> Column
-    let first : Steps <- sample Normal(loc=0.0, scale=1.0)
-    let second : Steps <- sample Normal(loc=0.0, scale=1.0)
     let params <- disconnected()
     let initial <- rest()
     let times <- long_grid()
     let drive <- quiet()
     let noise <- stellate_noise()
-    let power <- stellate_power(params, initial, times, drive, noise, first, second)
+    let path <- program noisy_column[160000, 160001](params, initial, times, drive, noise)
+    let power <- stellate_power(path)
     return power
 
 test "a disconnected filter under white noise of scale 2 has stationary variance 1" [numbers=float64, seed=31] =

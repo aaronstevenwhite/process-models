@@ -7,13 +7,17 @@ A regression on reading data must represent the words before the current one, an
 
 ## Spillover
 
-The time spent on a word depends in part on the words before it, because their processing continues after the reader has moved on ([Just et al., 1982](https://doi.org/10.1037/0096-3445.111.2.228)). Let $x_i$ be a predictor for region $i$, such as its surprisal, and let $s_i$ identify the sentence or trial that contains the region. With regions and lags both counted from zero, `lagged` returns the matrix
+[Just et al. (1982, pp. 232–233)](https://doi.org/10.1037/0096-3445.111.2.228) call an effect of the properties of one word on the time spent on later words a spill-over effect, and they report it in two of their three button-pressing conditions, though not in the moving-window condition or in gaze durations. This module assumes that the predictors of earlier words may contribute to the time spent on the current word, and it represents them as lagged columns of a matrix.
+
+Let $x_i$ be a predictor for region $i$, such as its surprisal, and let $s_i$ identify the sentence or trial that contains the region. With regions and lags both counted from zero, `lagged` returns the matrix
 
 $$X_{ik} = \begin{cases} x_{i-k} & i \geq k \text{ and } s_j = s_i \text{ for all } i - k \leq j \leq i\\ 0 & \text{otherwise,} \end{cases}$$
 
 whose first column is the current region's predictor. The zeros ensure that the end of one sentence does not predict reading times at the start of the next. If zero is not a neutral value of the predictor, center the predictor first.
 
 Every region from $i - k$ to $i$ must share the identifier of region $i$. An identifier that recurs after an intervening sentence thus does not carry a predictor across that sentence.
+
+`lagged[Region, Lag](values, segment)` takes the predictors and the identifiers as tensors over the same regions and the number of columns `Lag` as a static dimension. It has no effect and no failure case, and the type checker establishes that the result has one row for each region and one column for each lag. The block below defines it, and its two tests are in the block that ends the module.
 
 ```qvr
 import std.quadrature as Q
@@ -34,11 +38,15 @@ $$\int \operatorname{logit}^{-1}(\mu + \sigma z)\, \phi(z)\, \mathrm{d}z,$$
 
 where $\phi$ is the standard normal density. For $\sigma > 0$ and $\mu \neq 0$, this average is closer to one half than $\operatorname{logit}^{-1}(\mu)$, the probability for a reader whose intercept is zero.
 
-The integral has no closed form. `reader_probability` approximates it with the nine-point Gauss–Hermite rule of `std.quadrature`, and `reader_probabilities` does so for the means of several regions with a common $\sigma$. The average is for one response. The joint probability of several responses from the same new reader is not the product of their averages, since the responses share $b$.
+Since the integral has no closed form, `reader_probability(mean, deviation)` approximates it with the nine-point [Gauss–Hermite rule](https://en.wikipedia.org/wiki/Gauss%E2%80%93Hermite_quadrature) of `std.quadrature`, and `reader_probabilities` does so for the means of several regions with a common $\sigma$. Neither function has an effect, and neither checks its arguments.
 
-The fence below defines both functions and five tests. In the first test, a predictor is carried within each of two sentences but not across them, with every entry of the matrix compared exactly. In the second, the identifiers are $(0, 1, 0)$, and no predictor is carried from the first region to the third. The third test checks that the average is $1/2$ when $\mu = 0$ and that it equals the logistic function when $\sigma = 0$, each to within $10^{-12}$.
+The average is for one response. The joint probability of several responses from the same new reader is not the product of their averages, since the responses share $b$.
 
-A quadrature rule with symmetric nodes and weights that sum to one passes the third test whatever its accuracy, and so the last two tests measure the rule at $\mu = 1$ and $\sigma = 2$. The fourth compares the average with $0.6480238755333352$, the value of an independently constructed nine-point Gauss–Hermite rule, to within $10^{-12}$. The fifth requires the average to be within $5 \times 10^{-4}$ of $0.6477264385258688$, the integral computed by the trapezoidal rule on a fine grid. The actual error is about $3.0 \times 10^{-4}$, and a rule whose nodes were scaled by $\sqrt 2$ or $1/\sqrt 2$ would miss by about $2.7 \times 10^{-2}$. Both reference values come from `checks/test_reference_values.py`.
+The block below defines both functions and five tests. In the first test, a predictor is carried within each of two sentences but not across them, with every entry of the matrix compared exactly. In the second, the identifiers are $(0, 1, 0)$, and no predictor is carried from the first region to the third. The third test checks that the average is $1/2$ when $\mu = 0$ and that it equals the logistic function when $\sigma = 0$, each to within $10^{-12}$.
+
+A quadrature rule with symmetric nodes and weights that sum to one passes the third test whatever its accuracy, and so the last two tests measure the rule at $\mu = 1$ and $\sigma = 2$. The fourth compares the average with $0.6480238755333352$, the value of an independently constructed nine-point Gauss–Hermite rule, to within $10^{-12}$. The fifth requires the average to be within $5 \times 10^{-4}$ of $0.6477264385258688$, the integral computed by the trapezoidal rule on a fine grid.
+
+The actual error of the nine-point rule at this setting is about $3.0 \times 10^{-4}$, and a rule whose nodes were scaled by $\sqrt 2$ or $1/\sqrt 2$ would miss by about $2.7 \times 10^{-2}$. Both reference values come from `checks/test_reference_values.py`, which computes them with the Python standard library.
 
 ```qvr
 export define reader_probability(mean : Real, deviation : Real) : Real !{} =

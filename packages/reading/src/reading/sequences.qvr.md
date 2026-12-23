@@ -11,11 +11,25 @@ Let the candidate locations have scores $\eta_1, \ldots, \eta_K$, given as a vec
 
 $$\log p(k, d \mid x) = \eta_k - \log \sum_{l} e^{\eta_l} + \log f(d \mid \theta_k).$$
 
-The caller provides the parameters $\theta_k$ for the location that was chosen, and the density $f$ is any of the [laws of `chronometry`](https://github.com/quivers-dev/timeseries/blob/main/packages/chronometry/src/chronometry/laws.qvr.md), passed to `fixation` as a module. `lognormal_fixation` fixes $f$ as log-normal, with `log_mean` and `log_sd` the mean and standard deviation of the logarithm of the duration.
-
-The duration is a `C.Duration`. If it is missing, only the location contributes, and if it is a lower bound, $f$ is replaced by the probability of a longer duration. Both functions return a `D.Result`. When the duration term or the location term is refused by `chronometry`, the result is the `O.Problem` that it reported, and the problem of the duration term is returned when both are refused.
+The caller provides the parameters $\theta_k$ for the location that was chosen, and the density $f$ is that of any of the [laws of `chronometry`](https://github.com/quivers-dev/timeseries/blob/main/packages/chronometry/src/chronometry/laws.qvr.md), or of any other module with the `LatencyLaw` signature of that package.
 
 One of the candidates can represent the end of the trial, so that the number of fixations is also part of the model. The log likelihood of a scanpath is then the sum over its fixations, with scores that may depend on the fixations before.
+
+### The programs
+
+The module states the fixation as a program over a law value. `fixation[Location](law, logits, selected, duration, status, upper)` observes the location `selected` from a categorical distribution whose logits are the scores, and it observes the duration from `law` under a censoring status. The status is 0 for an exact duration, 1 for a lower bound, $-1$ for an upper bound and 2 for an interval from `duration` to `upper`, which is read for intervals only. The weight of the program is thus the log density above, with $f$ replaced by the probability of the recorded event when the duration is censored.
+
+`placement[Location](logits, selected)` is the fixation whose duration was not recorded, and it observes the location alone, so that only the location contributes to its weight. Neither program validates its arguments.
+
+### The scores
+
+`fixation_score[Location](L, logits, selected, duration, parameters)` is the validated score, which takes the law as a module `L` with the `LatencyLaw` signature, the parameters as a value of `L.Params`, and the duration as a `C.Duration`. It returns the weight of `fixation` at the law value `L.law(parameters)`, or the weight of `placement` when the duration is `C.Missing`, and it reads each weight with the `weigh` handler of `std.weights`. `lognormal_fixation` fixes the law as `LogNormalLaw`, with `log_mean` and `log_sd` the mean and standard deviation of the logarithm of the duration.
+
+A missing duration thus leaves only the term for the location, and a lower bound replaces $f$ by the probability of a longer duration. `recorded` gives the translation from a `C.Duration` to the time, status and upper limit that `fixation` takes, as a `Recorded` record, and it returns `D.None` for a missing duration.
+
+Both scores return a `D.Result` whose error cases are the `O.Problem` values of [`observation`](https://github.com/quivers-dev/timeseries/tree/main/packages/observation), and both have the empty effect row. Before it runs a program, `fixation_score` asks `chronometry` to score the duration with `E.score` and the location with `Choice.choice`, and it returns the problem that either reports. The problem of the duration term is returned when both are refused. The type checker establishes that `parameters` belongs to the law that was passed, while the position of `selected` among the candidates is checked when the score runs.
+
+The block below defines the two programs, the two scores, and `Recorded` with `recorded`. The private `weighed` and `placed` run the programs under the handler.
 
 ```qvr
 import std.weights as weights
@@ -105,7 +119,9 @@ define placed[Location : Nat](logits : Real[Fin Location], selected : Int) : Int
 
 ## Example
 
-The test below offers two equally likely locations, so the location contributes $\log(1/2)$. A duration of 1 under the standard log-normal adds $-\tfrac12 \log 2\pi$, and a missing duration adds nothing. Both values are compared to within $10^{-12}$ in double precision. The second test replaces the duration with the lower bound `C.AtLeast(1)`, which contributes the probability $1/2$ of a longer fixation, so that the score is $\log 0.25$. The third checks the refusals: a log standard deviation of zero is reported as `InvalidParameters`, a location outside the two offered as `InvalidObservation`, and the first of these when both occur.
+The first test below offers two equally likely locations, so the location contributes $\log(1/2)$. A duration of 1 under the standard log-normal adds $-\tfrac12 \log 2\pi$, and a missing duration adds nothing. Both values are compared to within $10^{-12}$ in double precision.
+
+The second test replaces the duration with the lower bound `C.AtLeast(1)`, which contributes the probability $1/2$ of a longer fixation, so that the score is $\log 0.25$. The third checks the refusals: a log standard deviation of zero is reported as `InvalidParameters`, a location outside the two offered as `InvalidObservation`, and the first of these when both occur.
 
 ```qvr
 define fixation_example() : Bool !{} =
@@ -147,6 +163,10 @@ define refused_example() : Bool !{} =
 test "a refused duration or location is reported, and the duration's problem comes first" [numbers=float64] =
     expect refused_example()
 ```
+
+The property in the block below ties the programs to the closed forms of `chronometry`. Over three candidate locations with scores $(0, 1.5, -0.5)$, it requires `fixation_score` to equal the sum of `E.score` for the duration and `Choice.choice` for the location to within $10^{-12}$, under both `LogNormalLaw` and `ExGaussianLaw`, and to report an `InvalidParameters` or `InvalidObservation` problem wherever one of the two reports it.
+
+The 54 cases cross six durations, three locations and three values of $\sigma$. The durations are an exact time, a lower bound, an upper bound, an interval, a missing duration and the invalid time $-1$. The locations are the first candidate, the last, and the position 3, which is outside the candidates, and $\sigma$ is 0, which is invalid, 0.5 or 1.5. The property thus supports the agreement at these cases, for these two laws.
 
 ```qvr
 #! Ties the programs to chronometry's closed forms: the score under each law

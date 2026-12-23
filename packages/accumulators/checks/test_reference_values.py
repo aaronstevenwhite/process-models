@@ -1,6 +1,7 @@
 """Independent reference values for the pinned constants of the accumulators tests.
 
-Each value pinned in ``src/accumulators.qvr.md`` that is not a closed form
+Each value pinned in ``src/accumulators.qvr.md``, ``src/accumulators/ballistic.qvr.md``
+or ``src/accumulators/race.qvr.md`` that is not a closed form
 written in the test itself is recomputed here from the published equations,
 with the Python standard library only, so that a pinned constant cannot have
 been copied from the code under test.
@@ -255,16 +256,22 @@ def test_distinct_clock_race() -> None:
     assert deadline == pytest.approx(0.6614948632593977, abs=1e-14)
 
 
-def test_wiener_densities() -> None:
-    """The log densities pinned in ``asymmetric_wiener`` follow both series."""
-    a, t0, w, v, time = 1.5, 0.2, 0.3, 0.8, 0.6
+@pytest.mark.parametrize(
+    ("a", "t0", "w", "v", "time", "lower_log", "upper_log"),
+    [
+        (1.5, 0.2, 0.3, 0.8, 0.6, -1.0862880993582456, -0.22749419347166525),
+        (1.0, 0.2, 0.5, 0.0, 0.6, -0.8291914102961070, -0.8291914102961070),
+    ],
+)
+def test_wiener_densities(a: float, t0: float, w: float, v: float, time: float, lower_log: float, upper_log: float) -> None:
+    """The log densities pinned in ``asymmetric_wiener`` and ``symmetric_wiener`` follow both series."""
     t = time - t0
     lower = wiener_lower_large(a, w, v, t)
     upper = wiener_lower_large(a, 1.0 - w, -v, t)
     assert lower == pytest.approx(wiener_lower_small(a, w, v, t), rel=1e-13)
     assert upper == pytest.approx(wiener_lower_small(a, 1.0 - w, -v, t), rel=1e-13)
-    assert log(lower) == pytest.approx(-1.0862880993582456, abs=1e-13)
-    assert log(upper) == pytest.approx(-0.22749419347166525, abs=1e-13)
+    assert log(lower) == pytest.approx(lower_log, abs=1e-13)
+    assert log(upper) == pytest.approx(upper_log, abs=1e-13)
 
 
 @pytest.mark.parametrize(

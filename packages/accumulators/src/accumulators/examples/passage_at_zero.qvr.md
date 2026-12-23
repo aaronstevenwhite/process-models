@@ -3,9 +3,9 @@ title: Passage at the start of a trial
 description: An accumulator that starts strictly below threshold has zero probability of finishing by time zero.
 ---
 
-A linear ballistic accumulator that starts below its threshold cannot have finished by time zero, and so a passage law should assign that event a probability of exactly zero. The accumulator below has a threshold of $1$ and a starting point drawn uniformly from $[0, 0.5]$, and so it starts strictly below threshold whatever its rate. `A.ballistic_passage` accepts a decision time of zero as an observation and returns a `Passage` whose cumulative probability is exactly zero there.
+A client that subtracts a nondecision delay from a latency can arrive at a decision time of exactly zero, where the closed forms of the linear ballistic accumulator divide by the time. This example shows how to call `A.ballistic_passage` at that boundary and what it returns. The accumulator below has a threshold of $1$ and a starting point drawn uniformly from $[0, 0.5]$, and so it starts strictly below threshold and cannot have finished by time zero, whatever its rate. `A.ballistic_passage` accepts a decision time of zero as an observation and returns a `Passage` whose cumulative probability is exactly zero there, without evaluating the closed forms.
 
-The test checks that value alone. It illustrates the call and the boundary case, and it does not exercise the closed forms, which the tests of [`accumulators`](../../accumulators.qvr.md) pin at positive times.
+The test checks that value alone. It illustrates the call and the boundary case, and the tests of [`accumulators.ballistic`](../ballistic.qvr.md) and [`accumulators.race`](../race.qvr.md) pin the closed forms themselves at positive times.
 
 ```qvr
 import accumulators as A

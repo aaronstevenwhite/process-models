@@ -1,9 +1,11 @@
 ---
 title: "Self-paced reading"
-description: "Onset times of regions computed from button-press intervals, and lower-bounded reading times for trials that reach a deadline."
+description: "Onset times of regions computed from button-press intervals, lower-bounded reading times for trials that reach a deadline, and the likelihood of a trial under a latency law."
 ---
 
-In self-paced reading ([Just et al., 1982](https://doi.org/10.1037/0096-3445.111.2.228)), a person presses a button to reveal each region of a text, and the time between presses is the measurement. The times at which the regions appear are thus determined by the person's own responses, and they must be computed from those responses.
+In self-paced reading, a person presses a button to reveal each region of a text, and the time between presses is the measurement (e.g. [Just et al., 1982, pp. 229–230](https://doi.org/10.1037/0096-3445.111.2.228)). The times at which the regions appear are thus determined by the person's own responses, and they must be computed from those responses. A response that does not arrive before a deadline gives only a lower bound on the reading time, and a likelihood for the trial must treat that region differently from the others.
+
+This module computes the onset times, represents a reading time that reached a deadline, and scores the reading times of one trial under a law of latencies.
 
 ## Onset times
 
@@ -17,12 +19,16 @@ after the start of the trial, so that the first region appears at time zero. `re
 
 If a trial has a deadline and the person has not responded by then, the reading time is known only to be at least the deadline. `timeout` represents this as the lower bound `C.AtLeast`, which [`chronometry`](https://github.com/quivers-dev/timeseries/blob/main/packages/chronometry/src/chronometry.qvr.md) scores with the probability of a longer time. Neither function has an effect or a failure case, and `reveal_clock` accepts a trial with no regions.
 
+The block below holds the imports of the module and defines the two functions.
+
 ```qvr
 import std.weights as weights
 import chronometry as C
 import chronometry.events as E
 import chronometry.laws as Latency
+import observation as O
 import std.data as D
+import std.math as M
 
 export define reveal_clock[Region : Nat](intervals : Real[Fin Region]) : Real[Fin Region] !{} =
     return cumsum(intervals) - intervals
@@ -30,6 +36,18 @@ export define reveal_clock[Region : Nat](intervals : Real[Fin Region]) : Real[Fi
 export define timeout(deadline : Real) : C.Duration !{} =
     return C.AtLeast(deadline)
 ```
+
+## The likelihood of a trial
+
+Let $f$ and $F$ be the density and the distribution function of a law of reading times, and let $c_i$ be the status of region $i$, which is zero when the reading time $d_i$ was observed and one when the deadline passed at $d_i$. With the regions independent under the one law, the log likelihood of the trial is
+
+$$\sum_{i\,:\,c_i = 0} \log f(d_i) \;+ \sum_{i\,:\,c_i = 1} \log\big(1 - F(d_i)\big).$$
+
+`trial[Region](law, times, status)` states this likelihood as a program, which observes the time of every region from the law value `law` under the censoring status of the region and returns the onsets that `reveal_clock` computes from the same times. The weight of the program is thus the log likelihood above, and the time of a region that reached its deadline counts toward the onsets of the regions after it.
+
+`trial_score[Region](L, parameters, times, status)` takes the law as a module `L` that satisfies the `LatencyLaw` signature of `chronometry`, together with a record of its parameters. It validates its arguments, builds the law value `L.law(parameters)` and returns the weight of `trial`, which the private `weighed` reads with the `weigh` handler of `std.weights`. The type checker establishes that `parameters` has the type `L.Params` and that the times and the statuses range over the same regions.
+
+The program validates nothing. `trial_score` returns a `D.Result` whose error cases are the `O.Problem` values of [`observation`](https://github.com/quivers-dev/timeseries/tree/main/packages/observation), and it has the empty effect row. It returns `D.Err(O.InvalidParameters)` unless `L.valid` accepts the parameters, and it then returns `D.Err(O.InvalidObservation)` unless every time is positive and finite and every status is 0 or 1.
 
 ```qvr
 #! One trial: the reading time of each region is a draw from the law, and a
@@ -43,12 +61,24 @@ export program trial[Region : Nat](
     return onsets
 
 #! The log likelihood of one trial under the law `L` with `parameters`.
+#! The parameters are refused if `L` does not accept them, and the trial if
+#! a time is not positive and finite or a status is neither 0 nor 1.
 export define trial_score[Region : Nat](
     module L : C.LatencyLaw, parameters : L.Params, times : Real[Fin Region], status : Int[Fin Region],
-) : Real !{} =
-    let law <- L.law(parameters)
-    let run <- weighed[Region](law, times, status)
-    return weight_value(run[1])
+) : D.Result[O.Problem, Real] !{} =
+    let valid <- L.valid(parameters)
+    let admissible <- traverse(times, time -> C.positive(time))
+    let timed = sum(real(admissible)) == real(length(times))
+    let coded = sum(real(status < 0) + real(status > 1)) == 0.0
+    if not valid then
+        return D.Err(O.InvalidParameters)
+    else
+        if not timed || not coded then
+            return D.Err(O.InvalidObservation)
+        else
+            let law <- L.law(parameters)
+            let run <- weighed[Region](law, times, status)
+            return D.Ok(weight_value(run[1]))
 
 define weighed[Region : Nat](
     law : Sampleable[Real], times : Real[Fin Region], status : Int[Fin Region],
@@ -59,7 +89,13 @@ define weighed[Region : Nat](
 
 ## Example
 
-The test below reveals two regions that were shown for 0.3 and 0.4. The first appears at 0, which the test compares exactly, and the second at 0.3, which it compares to within $10^{-12}$ in double precision. The second test checks that `timeout(2.5)` is the lower bound `C.AtLeast(2.5)`.
+The first test below reveals two regions that were shown for 0.3 and 0.4. The first appears at 0, which the test compares exactly, and the second at 0.3, which it compares to within $10^{-12}$ in double precision. The second test checks that `timeout(2.5)` is the lower bound `C.AtLeast(2.5)`.
+
+The third test scores a trial of three regions under the standard log-normal law of [`chronometry.laws`](https://github.com/quivers-dev/timeseries/blob/main/packages/chronometry/src/chronometry/laws.qvr.md), with every time equal to 1 and the last two regions at their deadline. The density of that law at 1 is $1/\sqrt{2\pi}$ and its survival probability there is $1/2$, and so the score is $-\tfrac12\log 2\pi + 2\log\tfrac12 = -2.305232894324563$, which the test requires to within $10^{-12}$.
+
+The property ties the program to the score of one latency in `chronometry.events`. For the times 0.4 and 1.7 under a log-normal law with $\mu = 0.1$ and $\sigma = 0.6$, and for each of the four assignments of the statuses zero and one to the two regions, `trial_score` must equal the sum of the two scores that `E.score` gives to `C.Time` or to `timeout` of the same times, to within $10^{-12}$. The property thus supports the agreement for these two times and this law, and it does not vary them.
+
+The last test checks the refusals for a trial of two regions. A spread of zero is reported as `InvalidParameters`, even when a time is also invalid. Under valid parameters, a time of zero, an infinite time and a status of 2 are each reported as `InvalidObservation`.
 
 ```qvr
 define reveal_fixture() : Bool !{} =
@@ -81,7 +117,13 @@ test "a deadline is a lower bound on the reading time" [numbers=float64] =
     expect timeout_fixture()
 
 define trial_fixture() : Real !{} =
-    trial_score[3](Latency.LogNormalLaw, {mu = 0.0, sigma = 1.0}, [1.0, 1.0, 1.0], [0, 1, 1])
+    let scored <- trial_score[3](Latency.LogNormalLaw, {mu = 0.0, sigma = 1.0}, [1.0, 1.0, 1.0], [0, 1, 1])
+    case scored
+        D.Ok(value) =>
+            return value
+        D.Err(_) =>
+            let never <- M.inf()
+            return 0.0 - never
 
 test "a trial whose last two regions reach the deadline scores one density and two survivals" [numbers=float64] =
     expect trial_fixture() == -2.305232894324563 within 1e-12
@@ -94,9 +136,9 @@ define trial_tie(first : Int, second : Int) : Bool !{} =
     let two_duration <- region_duration(times[1], second)
     let one <- E.score(Latency.LogNormalLaw, {mu = 0.1, sigma = 0.6}, one_duration)
     let two <- E.score(Latency.LogNormalLaw, {mu = 0.1, sigma = 0.6}, two_duration)
-    case (one, two)
-        (D.Ok(a), D.Ok(b)) =>
-            return abs(program_score - a - b) < 1e-12
+    case (program_score, one, two)
+        (D.Ok(total), D.Ok(a), D.Ok(b)) =>
+            return abs(total - a - b) < 1e-12
         _ =>
             return false
 
@@ -108,6 +150,31 @@ define region_duration(time : Real, status : Int) : C.Duration !{} =
 
 property "the trial program scores each region as chronometry scores its time or its timeout" [numbers=float64] forall (first : Int in [0, 1], second : Int in [0, 1]) =
     expect trial_tie(first, second)
+
+#! Whether a trial of two regions is refused with the given problem.
+define refused_with(parameters : Latency.LogNormalLaw.Params, times : Real[Fin 2], status : Int[Fin 2], parameters_first : Bool) : Bool !{} =
+    let scored <- trial_score[2](Latency.LogNormalLaw, parameters, times, status)
+    case scored
+        D.Err(O.InvalidParameters) =>
+            return parameters_first
+        D.Err(O.InvalidObservation) =>
+            return not parameters_first
+        _ =>
+            return false
+
+#! Refusals: a zero spread, which is refused before the observations even
+#! when a time is also invalid; a nonpositive time; an infinite time; and a
+#! status that is neither 0 nor 1.
+define trial_refusals() : Bool !{} =
+    let infinity <- M.inf()
+    let spread <- refused_with({mu = 0.0, sigma = 0.0}, [-1.0, 1.0], [0, 0], true)
+    let negative <- refused_with({mu = 0.0, sigma = 1.0}, [0.0, 1.0], [0, 0], false)
+    let unbounded <- refused_with({mu = 0.0, sigma = 1.0}, [1.0, infinity], [0, 1], false)
+    let uncoded <- refused_with({mu = 0.0, sigma = 1.0}, [1.0, 1.0], [0, 2], false)
+    return spread && negative && unbounded && uncoded
+
+test "a trial is refused for invalid parameters before invalid times or statuses" [numbers=float64] =
+    expect trial_refusals()
 ```
 
 ## References

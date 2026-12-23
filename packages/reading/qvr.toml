@@ -1,11 +1,11 @@
 [package]
 name = "reading"
 version = "0.1.0"
-quivers = ">=0.96"
+quivers = ">=0.97"
 modules = ["reading", "reading.paradigms", "reading.fixations", "reading.selfpaced", "reading.links", "reading.sequences", "reading.targeting", "reading.activation", "reading.jumps"]
 description = "Measures of eye movements and self-paced reading, likelihoods for fixations, and parts of models that generate fixations."
 source = "src"
-examples = ["ez_reader_events", "ez_reader_simulation", "ez_reader", "swift"]
+examples = ["ez_reader_events", "ez_reader_fixtures", "ez_reader_simulation", "ez_reader", "swift"]
 
 [dependencies]
 chronometry = { version = "0.1.0", package = "@did:plc:f5ikyd5ukm7tugfwrqb5mbpq/chronometry" }

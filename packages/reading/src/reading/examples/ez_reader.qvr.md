@@ -1,9 +1,9 @@
 ---
 title: "The E-Z Reader model"
-description: "The stages, mean durations, inputs and saccade landing positions of E-Z Reader 10, with the lexical means checked at fixed inputs and the landing position at the preferred saccade length and at shorter ones."
+description: "The stages, mean durations, inputs and saccade landing law of E-Z Reader 10, with the lexical means checked at fixed inputs and the landing position, its law and its likelihood over candidate targets checked against hand-computed values."
 ---
 
-E-Z Reader predicts how long the eyes stay on a word and where they move next on the assumption that a reader attends to one word at a time. In the model, attention moves serially from word to word, and moving the eyes and moving attention are separate processes, each triggered by a different stage of recognizing the attended word. This example simulates version 10 of the model, which adds an account of how difficulty in integrating a word with the sentence leads to regressions ([Reichle, Warren, and McConnell, 2009](https://doi.org/10.3758/PBR.16.1.1)).
+E-Z Reader predicts how long the eyes stay on a word and where they move next on the assumption that a reader attends to one word at a time. In the model, attention moves serially from word to word, and moving the eyes and moving attention are separate processes, each triggered by a different stage of recognizing the attended word. This example simulates version 10 of the model, which adds an account of how difficulty in integrating a word with the sentence leads to regressions ([Reichle et al., 2009](https://doi.org/10.3758/PBR.16.1.1)).
 
 The example has three parts. This page defines the mean durations of the lexical stages, the inputs and the landing positions of saccades. [The events](ez_reader_events.qvr.md) define how the end of each stage starts the next, and [the simulation](ez_reader_simulation.qvr.md) applies the events in temporal order and returns the fixations.
 
@@ -18,35 +18,51 @@ Because attention can reach the next word before the eyes do, a word may be reco
 
 ## Durations
 
-Times are in milliseconds and positions are in character spaces. For a word with frequency $f$ per million and predictability $p$, Reichle et al. (2009, Eqs. 1 and 2) give $L_1$ the mean
+Times are in milliseconds and positions are in character spaces. For a word with frequency $f$ per million and predictability $p$, [Reichle et al. (2009, Eqs. 1 and 2, pp. 3–4)](https://doi.org/10.3758/PBR.16.1.1) give $L_1$ the mean
 
 $$t_1 = \big(\alpha_1 - \alpha_2 \log f - \alpha_3\, p\big)\, \varepsilon^{\bar d},$$
 
 where the logarithm is natural and $\bar d$ is the mean absolute distance of the word's letters from the gaze. Since $\varepsilon > 1$, a word seen at a distance is recognized more slowly. With probability $p$, the word is instead guessed from context, in which case $L_1$ takes no time.
 
-The mean of $L_2$ is $\Delta(\alpha_1 - \alpha_2 \log f - \alpha_3\, p)$ (Eq. 3), which depends on neither the distance of the word nor its length. While the preceding word has not been integrated, the context does not yet support a prediction, and so both stages use zero in place of $p$.
+The mean of $L_2$ is $\Delta(\alpha_1 - \alpha_2 \log f - \alpha_3\, p)$ ([Reichle et al., 2009, Eq. 3, p. 4](https://doi.org/10.3758/PBR.16.1.1)), which depends on neither the distance of the word nor its length. While the preceding word has not been integrated, the context does not yet support a prediction, and so both stages use zero in place of $p$ ([Reichle et al., 2009, p. 6](https://doi.org/10.3758/PBR.16.1.1)).
 
-Each duration is drawn from a gamma distribution with the stated mean $\mu$ and standard deviation $0.22\mu$, that is, with shape $1/0.22^2$ and scale $0.22^2 \mu$. `gamma_shape` returns the shape, and [the events](ez_reader_events.qvr.md) draw a multiplier with this shape and mean one, which they then scale by $\mu$.
+`lexical_mean(p, frequency, predicted)` returns the factor $\alpha_1 - \alpha_2 \log f - \alpha_3\, p$ that the two stages share, where `frequency` is $\log f$ and `predicted` is the predictability in use. `familiarity_mean` multiplies it by $\varepsilon^{\bar d}$ for a word and a gaze, and `access_mean` multiplies it by $\Delta$.
+
+Each duration is drawn from a gamma distribution with the stated mean $\mu$ and standard deviation $0.22\mu$ ([Reichle et al., 2009, pp. 3–4](https://doi.org/10.3758/PBR.16.1.1)), that is, with shape $1/0.22^2$ and scale $0.22^2 \mu$, and `gamma_shape` returns the shape. [The simulation](ez_reader_simulation.qvr.md) draws a multiplier with this shape and mean one, which [the events](ez_reader_events.qvr.md) then scale by $\mu$.
 
 ## Inputs
 
 The simulator takes the words of one line in reading order as a tensor of `Word` records. Each word has its center and the positions of its letters. Since words differ in length, the letters are padded to a common number `Letter`, and `present` marks the letters that exist. The mean distance $\bar d$ averages over the present letters only, and `log_frequency` is the natural logarithm of $f$.
 
-Each word also has three fields for integration: its mean duration (`integration_mean`), the probability that it ends in failure (`rapid_failure`), and the probability that a regression after a failure is aimed at the word itself and not at the word before it (`return_to_source`). Reichle et al. (2009) use a mean of 25 ms and allow no failure when they simulate reading without any particular difficulty, and they set the two probabilities separately for each simulation of a difficulty. The fixtures on this page and the next two use 25 ms, zero, and one.
+Each word also has three fields for integration: its mean duration (`integration_mean`), the probability that it ends in failure (`rapid_failure`), and the probability that a regression after a failure is aimed at the word itself and not at the word before it (`return_to_source`). [Reichle et al. (2009, pp. 6, 9–10)](https://doi.org/10.3758/PBR.16.1.1) use a mean of 25 ms and allow no failure when they simulate reading without any particular difficulty, and they set the two probabilities separately for each simulation of a difficulty.
 
-`default_params` gives the values that Reichle et al. (2009, p. 9) report for version 10. The lexical parameters are $\alpha_1 = 98$, $\alpha_2 = 2$, $\alpha_3 = 27$, $\varepsilon = 1.15$ (`acuity`), and $\Delta = 0.25$. The mean durations are 50 ms for the shift of attention, 125 ms for $M_1$, and 25 ms for $M_2$, and the fixed durations are 50 ms for the delay between the eye and the brain (`visual_delay`), 25 ms for a saccade in flight, and 30 ms added to the program of a regression.
+The fixtures on this page use 25 ms, zero, and one for the three fields. `fixture_word`, which the next two pages also use, builds a one-letter word with a mean of 25 ms and a return probability of one, and it takes the probability of failure as an argument.
+
+`default_params` gives the values that [Reichle et al. (2009, pp. 3–9)](https://doi.org/10.3758/PBR.16.1.1) report for version 10. The lexical parameters are $\alpha_1 = 98$, $\alpha_2 = 2$, $\alpha_3 = 27$, $\varepsilon = 1.15$ (`acuity`), and $\Delta = 0.25$. The mean durations are 50 ms for the shift of attention, 125 ms for $M_1$, and 25 ms for $M_2$, and the fixed durations are 50 ms for the delay between the eye and the brain (`visual_delay`), 25 ms for a saccade in flight, and 30 ms added to the program of a regression.
 
 ## Saccades
 
-A saccade aimed at distance $\ell$ lands at the center of its target with a systematic and a random error (Reichle et al., 2009, Eqs. 4 to 6). After a fixation of duration $D$,
+A saccade aimed at distance $\ell$ lands at the center of its target with a systematic and a random error ([Reichle et al., 2009, Eqs. 4 to 6, p. 4](https://doi.org/10.3758/PBR.16.1.1)). After a fixation of duration $D$,
 
 $$\text{error} = \pm\,(\Psi - \ell)\, \frac{\Omega_1 - \log D}{\Omega_2} + (\eta_1 + \eta_2\, \ell)\, z, \qquad z \sim \mathcal{N}(0, 1),$$
 
 where the sign of the first term is that of the direction of movement. The defaults are $\Psi = 7$ characters (`preferred_length`), $\Omega_1 = 7.3$, $\Omega_2 = 3$, $\eta_1 = 0.5$, and $\eta_2 = 0.15$. Thus saccades shorter than seven characters tend to overshoot and longer ones to undershoot, and the systematic error shrinks after longer fixations as long as $\log D < \Omega_1$.
 
-`nearest` assigns a landing position to the word with the nearest center, and to the first of two words at the same distance. On landing, the reader may plan a second fixation on the same word, with a probability that is proportional to the distance from its center with slope $\lambda = 0.05$ (`refixation_slope`) and that the events cap at one.
+`landing_map(p, launch, center, dwell)` returns the location and the spread of the landing position as a `LandingMap`. Its `loc` is the center of the target plus the signed systematic error, and its `scale` is $\eta_1 + \eta_2\, \ell$. `landing` applies this affine map to a draw `noise` from the standard normal and returns `loc + noise * scale`.
 
-The following block defines these records and functions. None of them has an effect or a failure case of its own, but `familiarity_mean` assumes a word with at least one present letter, `landing` assumes a positive `dwell`, and `nearest` assumes at least one word. [The simulation](ez_reader_simulation.qvr.md) checks the first and third assumptions before it runs, and the events never pass a `dwell` below one millisecond.
+### The landing law
+
+The module `Landing` states the same landing position as a distribution. It has the `LandingLaw` signature of [`reading.targeting`](../targeting.qvr.md), which the type checker establishes, with `Params` as its type of parameters. Its `law` is the standard normal transformed by the affine map of `landing_map`.
+
+`Saccades` is the functor `Landings` of that module applied to `Landing`. A recording shows where a saccade landed but not which word it was aimed at, and `Saccades.landing_score` thus gives the log density of an observed landing position with the target summed out over the candidate words by their log weights.
+
+The simulation lands its saccades with `landing` and does not sample from `Landing.law`. It draws all of its noise on the plate of events before the run, including one standard normal for the landing error of each event, and the events are definitions with the empty effect row. The launch position and the duration of the launch fixation, on which the location and the spread depend, are known only inside the step that launches the saccade, and that step can thus transform a normal that was already drawn but cannot draw from a law. Since `Landing.law` transforms the standard normal by the map that `landing` applies, the two state one law, and the property in the Examples section checks their agreement at nine cases.
+
+### Fixation targets
+
+`nearest` assigns a landing position to the word with the nearest center, and to the first of two words at the same distance. On landing, the reader may plan a second fixation on the same word, with a probability that is proportional to the distance from its center with slope $\lambda = 0.05$ (`refixation_slope`) and that the events cap at one ([Reichle et al., 2009, Eq. 7, p. 4](https://doi.org/10.3758/PBR.16.1.1), with the value of $\lambda$ from p. 9).
+
+The following block defines these records, functions and modules. None of the functions has an effect or a failure case of its own, but `familiarity_mean` assumes a word with at least one present letter, `landing` assumes a positive `dwell`, and `nearest` assumes at least one word. [The simulation](ez_reader_simulation.qvr.md) checks the first and third assumptions before it runs, and the events never pass a `dwell` below one millisecond.
 
 ```qvr
 import reading.targeting as T
@@ -107,23 +123,24 @@ export define nearest[Count : Nat, Letter : Nat](words : (Word[Letter])[Fin Coun
 
 ## Examples
 
-The first and third tests below evaluate the definitions at the default parameters, with every draw replaced by its mean. For a one-letter word at the gaze with $\log f = 0$ and $p = 0$, $L_1$ takes 98 ms and $L_2$ takes 24.5 ms, and two characters away $L_1$ takes $98 \times 1.15^2 = 129.605$ ms. In a three-letter word with letters at 0 and 2 and a padded letter at 500, the mean distance is one character, and so $L_1$ takes $98 \times 1.15$ ms whatever the padded position is. A gaze halfway between two centers belongs to the first word.
+The first and last tests below evaluate the definitions at the default parameters, with every draw replaced by its mean. For a one-letter word at the gaze with $\log f = 0$ and $p = 0$, $L_1$ takes 98 ms and $L_2$ takes 24.5 ms, and two characters away $L_1$ takes $98 \times 1.15^2 = 129.605$ ms. In a three-letter word with letters at 0 and 2 and a padded letter at 500, the mean distance is one character, and so $L_1$ takes $98 \times 1.15$ ms whatever the padded position is. A gaze halfway between two centers belongs to the first word.
 
 A saccade of the preferred length with no random error lands at the center of its target, and in that case both error terms are zero. The second test thus uses saccades of four characters, shorter than the preferred length, with a launch fixation of $e^{4.3}$ ms and a unit draw for the random error. A progressive saccade from 0 to 4 lands at $8.1$ and a regressive one from 4 to 0 at $-1.9$, each beyond its target in the direction of movement.
 
-```qvr
-export define fixture_word(center : Real, predicted : Real, failure : Real) : Word[1] !{} =
-    return {center = center, letters = [center], present = [true], log_frequency = 0.0, predictability = predicted, integration_mean = 25.0, rapid_failure = failure, return_to_source = 1.0}
+The property compares `landing` and `Landing.law` with a location and a spread computed by hand. After a fixation of $e^{4.3}$ ms, the systematic error of a saccade of length $\ell$ is $7 - \ell$ in the direction of movement, and so a saccade aimed at a word centered at 4 lands about 7 with spread 1.1 from a launch at 0, about 9 with spread 0.8 from 2, and about 1 with spread 1.1 from 8. For each of these three launches and for the draws $z = -1.5$, $0$ and $1$, `landing` must return the location plus the spread times $z$, and the log density of the law at that position must be the log of the standard normal density at $z$ less the log of the spread, each to within $10^{-12}$.
 
+The third test checks `Saccades.landing_score` for a saccade launched from 0 that lands at 8.1. With the word centered at 4 as the only candidate, the log density is $-1.5142487130089977$. With that word at weight $1/4$ and a word centered at 11 at weight $3/4$, whose systematic error is $-4$ and whose spread is 2.15, the log density of the mixture is $-1.7311162986648847$. Both values were computed by hand from the normal density, and the test requires them to within $10^{-12}$.
+
+```qvr
 define lexical_fixture() : Bool !{} =
     let p <- default_params()
-    let w <- fixture_word(0.0, 0.0, 0.0)
+    let w : Word[1] = {center = 0.0, letters = [0.0], present = [true], log_frequency = 0.0, predictability = 0.0, integration_mean = 25.0, rapid_failure = 0.0, return_to_source = 1.0}
     let centered <- familiarity_mean[1](p, w, 0.0, 0.0)
     let eccentric <- familiarity_mean[1](p, w, 2.0, 0.0)
     let access <- access_mean[1](p, w, 0.0)
     let shape <- gamma_shape()
     let hit <- landing(p, 0.0, 7.0, 298.0, 0.0)
-    return centered == 98.0 && abs(eccentric - 129.605) < 1e-10 && access == 24.5 && abs(shape * 0.22 * 0.22 - 1.0) < 1e-12 && hit == 7.0
+    return centered == 98.0 && abs(eccentric - 129.605) < 1e-10 && access == 24.5 && abs(shape - 20.66115702479339) < 1e-12 && hit == 7.0
 
 test "lexical stages use different acuity terms and gamma scaling" [numbers=float64] =
     expect lexical_fixture()
@@ -163,8 +180,8 @@ property "a mapped draw and the landing law's density agree with the hand-comput
 #! Aimed from 0 at a word centered at 4, or with weight 3/4 at one centered
 #! at 11, whose systematic error is -4 and whose spread is 2.15, a saccade
 #! that lands at 8.1 has the log density -1.5142487130089977 for the first
-#! word alone and -1.7311162986648847 for the mixture, both computed by hand
-#! from the normal density.
+#! word alone and -1.7311162986648847 for the mixture, both recomputed from
+#! the normal density in checks/test_reference_values.py.
 define landing_mixture() : Bool !{} =
     let p <- default_params()
     let dwell = exp(4.3)

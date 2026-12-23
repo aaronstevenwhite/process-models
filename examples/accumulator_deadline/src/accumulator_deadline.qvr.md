@@ -4,7 +4,7 @@ A trial that ends at a deadline without a response has no latency to score, but 
 
 This client imports `accumulators` from outside the package and scores such a trial. Two accumulators share the threshold $1$, starting points in $[0, 0.5]$, and drifts with mean $1$ and standard deviation $1$. The deadline falls at $0.75$ and the nondecision delay is $0.25$, so that the decision time is $0.5$.
 
-The test checks only that the score is an `Ok` value below zero, that is, that the probability of the deadline is less than one. It demonstrates the call through the public interface. The value itself, the square of one minus the cumulative probability at $0.5$, is pinned in the tests of the [`accumulators`](../../../packages/accumulators/src/accumulators.qvr.md) module.
+The test checks only that the score is an `Ok` value below zero, that is, that the probability of the deadline is less than one. It demonstrates the call through the public interface. The value itself, the square of one minus the cumulative probability at $0.5$, is pinned in the tests of the [`accumulators.race`](../../../packages/accumulators/src/accumulators/race.qvr.md) module.
 
 ```qvr
 import accumulators as A

@@ -3,7 +3,7 @@ title: "Continuous neural dynamics"
 description: "Linear, bilinear, and nonlinear rates of change for interacting brain regions, with the modulated connectivity and the linear equilibrium."
 ---
 
-A model of interacting brain regions must say how regional activity changes from one moment to the next and how an experimental input alters the influence that one region has on another. This module gives the rate of change of the regional state under three nested models, the connectivity in effect at a particular state and input, and the rest point of the simplest of the three.
+A model of interacting brain regions must say how regional activity changes from one moment to the next and how an experimental input alters the influence that one region has on another. This module gives the rate of change of the regional state under three nested models, the path of the state under any of them, the connectivity in effect at a particular state and input, and the rest point of the simplest of the three.
 
 ## State equations
 
@@ -13,21 +13,27 @@ $$\dot z = Az + Cu,$$
 
 where $A_{ik}$ is the effect of region $k$ on region $i$ and $C_{ij}$ is the effect of input $j$ on region $i$.
 
-An experiment may also change how regions affect one another. The bilinear model of [Friston, Harrison, and Penny (2003)](https://doi.org/10.1016/S1053-8119(03)00202-7) adds a matrix $B_j$ for each input. The nonlinear model of [Stephan et al. (2008, eq. 4)](https://doi.org/10.1016/j.neuroimage.2008.04.262) further adds a matrix $D_k$ for each region, whose activity then changes the connections among the others:
+An experiment may also change how regions affect one another. The bilinear model of [Friston et al. (2003)](https://doi.org/10.1016/S1053-8119(03)00202-7) adds a matrix $B_j$ for each input. The nonlinear model of [Stephan et al. (2008, Eq. 4)](https://doi.org/10.1016/j.neuroimage.2008.04.262) further adds a matrix $D_k$ for each region, whose activity then changes the connections among the others:
 
 $$\dot z = Az + Cu + \sum_j u_j B_j z + \sum_k z_k D_k z.$$
 
-Stephan et al. (2008, eq. 2) give the bilinear model in the same form, as the case in which every $D_k$ is zero. They write the neural state as $x$ where this module writes $z$.
+[Stephan et al. (2008, Eq. 2)](https://doi.org/10.1016/j.neuroimage.2008.04.262) give the bilinear model in the same form, as the case in which every $D_k$ is zero. They write the neural state as $x$ where this module writes $z$.
 
-## Rates, modulated connectivity, and equilibrium
+## The signature of a state equation
 
-`linear`, `bilinear`, and `nonlinear` return $\dot z$ under the three models, and each calls the one before it and adds a term. The type checker establishes the shapes: `dynamics` is $A$, `drive` is $C$, `input_changes` holds the $B_j$ with the input as its first index, and `state_changes` holds the $D_k$ with the modulating region as its first index. None of the three has an effect or a failure case, and none checks that its arguments are finite.
+The three models share one interface. A module with the signature `StateEquation` has a type `Coupling[State, Input]` for its matrices and a function `rate(p, state, input)` that returns $\dot z$. `Linear`, `Bilinear` and `Nonlinear` are the three models, and the rate of each calls the rate of the one before it and adds a term.
 
-`modulated_matrix` returns the connectivity in effect at a state and input, $A + \sum_j u_j B_j + \sum_k z_k D_k$. Pass arrays of zeros for `state_changes` to obtain the bilinear case.
+The fields of the coupling records are `dynamics` for $A$, `drive` for $C$, `input_changes` for the $B_j$ with the input as its first index, and `state_changes` for the $D_k$ with the modulating region as its first index. The type checker establishes the shapes. No rate has an effect or a failure case, and none checks that its arguments are finite.
 
-Under a constant input, the linear model is at rest where $Az + Cu = 0$, and `equilibrium` returns $z_* = -A^{-1} C u$ by solving that linear system. The state approaches this point from any start if every eigenvalue of $A$ has a negative real part. The function checks neither this condition nor that $A$ is invertible, and so a caller that needs a stable rest point must establish both.
+`trajectory(E, p, initial, times, input)` integrates any `StateEquation` under a constant input, from the state `initial` at the first of `times`, and returns the state at each of the times. It uses the `tsit5` method of `odeint` with a relative tolerance of $10^{-10}$ and an absolute tolerance of $10^{-12}$.
 
-The block below defines the five exported functions, along with a private helper, `modulated`, that multiplies a stack of matrices by the state and then weights the resulting vectors by an amplitude.
+### Nesting
+
+Each model contains the one before it as the case in which the added matrices are zero. The signature `Nesting` states this relation between a `Base` and an `Extended` state equation. It has a function `restrict`, which maps a coupling of the base model to a coupling of the extended one, and the equation `restricted_rate`, which requires `Extended.rate(restrict(p), x, u)` to equal `Base.rate(p, x, u)`.
+
+`LinearInBilinear` and `BilinearInNonlinear` are the two nestings, and the `restrict` of each fills the added matrices with zeros. The equation is a law of the signature, and Quivers tests a law of this kind at each module that is given the signature, on cases that it draws ([signatures and functors](https://quivers.dev/reference/qvr/signatures-and-functors/)). The two nestings are thus tested at drawn couplings, states and inputs when the module is checked, which supports the law at those cases.
+
+The first block below defines the two signatures, the five modules and `trajectory`.
 
 ```qvr
 export signature StateEquation
@@ -59,6 +65,8 @@ export signature Nesting
     module Base : StateEquation
     module Extended : StateEquation
     define restrict[State : Nat, Input : Nat](p : Base.Coupling[State, Input]) : Extended.Coupling[State, Input] !{}
+    equations
+        restricted_rate : Extended.rate(restrict(p), x, u) = Base.rate(p, x, u)
 
 export module LinearInBilinear : Nesting
     export module Base = Linear
@@ -83,15 +91,17 @@ export define trajectory[State : Nat, Input : Nat, Time : Nat](
 where
     define field(time : Real, state : Real[Fin State]) : Real[Fin State] !{} =
         E.rate[State, Input](p, state, input)
-
-#! Under any nesting, the rate of the extended equation at the coupling that
-#! restricts it to the base one.
-export define restricted_rate[State : Nat, Input : Nat](
-    module N : Nesting, p : N.Base.Coupling[State, Input], state : Real[Fin State], input : Real[Fin Input],
-) : Real[Fin State] !{} =
-    let q <- N.restrict[State, Input](p)
-    N.Extended.rate[State, Input](q, state, input)
 ```
+
+## Rates, modulated connectivity, and equilibrium
+
+`linear`, `bilinear`, and `nonlinear` return $\dot z$ under the three models from the matrices passed as separate arguments. Each builds the coupling record of its model and calls the `rate` of the corresponding module, and none has an effect or a failure case.
+
+`modulated_matrix` returns the connectivity in effect at a state and input, $A + \sum_j u_j B_j + \sum_k z_k D_k$. Pass arrays of zeros for `state_changes` to obtain the bilinear case.
+
+Under a constant input, the linear model is at rest where $Az + Cu = 0$, and `equilibrium` returns $z_* = -A^{-1} C u$ by solving that linear system. The state approaches this point from any start if every eigenvalue of $A$ has a negative real part. The function checks neither this condition nor that $A$ is invertible, and so a caller that needs a stable rest point must establish both.
+
+The block below defines the five exported functions, along with a private helper, `modulated`, that multiplies a stack of matrices by the state and then weights the resulting vectors by an amplitude. The rates of `Bilinear` and `Nonlinear` call this helper for their added terms.
 
 ```qvr
 export define linear[State : Nat, Input : Nat](
@@ -142,7 +152,9 @@ export define equilibrium[State : Nat, Input : Nat](
 
 With one region and one input, let $A = -2$, $C = 3$, and $u = 1$. The linear rate at $z = 1$ is then $-2 + 3 = 1$, and the equilibrium is $3/2$.
 
-The test below checks these two values, and it checks that `bilinear` and `nonlinear` return the linear rate when every entry of $B$ and $D$ is zero. Since the modulation is zero throughout, this test cannot detect an error in the modulation terms themselves, which the property after it addresses.
+The first test below checks these two values, and it checks that `bilinear` and `nonlinear` return the linear rate when every entry of $B$ and $D$ is zero. Since the modulation is zero throughout, this test cannot detect an error in the modulation terms themselves, which the property after it addresses.
+
+The second test integrates the `Linear` state equation with `trajectory`. From the state 1 with $A = -1$, $C = 0$ and $u = 0$, the state at time 1 must be $e^{-1} = 0.36787944117144233$ to within $10^{-8}$.
 
 ```qvr
 define nested_models() : Bool !{} =
@@ -184,32 +196,6 @@ define expanded(z0 : Int, z1 : Int, u : Int, a : Int, b : Int, c : Int, d : Int)
 
 property "the nonlinear rate is the modulated matrix applied to the state" [cases=100, seed=53, size=6] forall (z0 : Int, z1 : Int, u : Int, a : Int, b : Int, c : Int, d : Int) =
     expect expanded(z0, z1, u, a, b, c, d)
-```
-
-```qvr
-define linear_restricts(z0 : Int, z1 : Int, u : Int, a : Int, b : Int, c : Int, d : Int) : Bool !{} =
-    let state = [real(z0), real(z1)]
-    let input = [real(u)]
-    let p : Linear.Coupling[2, 1] = {dynamics = [[real(a), real(b)], [real(c), real(d)]], drive = [[real(a - d)], [real(b + c)]]}
-    let extended <- restricted_rate[2, 1](LinearInBilinear, p, state, input)
-    let first = a * z0 + b * z1 + (a - d) * u
-    let second = c * z0 + d * z1 + (b + c) * u
-    return extended[0] == real(first) && extended[1] == real(second)
-
-property "the bilinear model restricted to the linear one gives the linear rate written out entrywise" [cases=100, seed=59, size=6] forall (z0 : Int, z1 : Int, u : Int, a : Int, b : Int, c : Int, d : Int) =
-    expect linear_restricts(z0, z1, u, a, b, c, d)
-
-define bilinear_restricts(z0 : Int, z1 : Int, u : Int, a : Int, b : Int, c : Int, d : Int) : Bool !{} =
-    let state = [real(z0), real(z1)]
-    let input = [real(u)]
-    let p : Bilinear.Coupling[2, 1] = {dynamics = [[real(a), real(b)], [real(c), real(d)]], drive = [[real(a - d)], [real(b + c)]], input_changes = [[[real(b), 0.0], [real(u), real(a)]]]}
-    let extended <- restricted_rate[2, 1](BilinearInNonlinear, p, state, input)
-    let first = a * z0 + b * z1 + (a - d) * u + u * b * z0
-    let second = c * z0 + d * z1 + (b + c) * u + u * (u * z0 + a * z1)
-    return extended[0] == real(first) && extended[1] == real(second)
-
-property "the nonlinear model restricted to the bilinear one gives the bilinear rate written out entrywise" [cases=100, seed=61, size=6] forall (z0 : Int, z1 : Int, u : Int, a : Int, b : Int, c : Int, d : Int) =
-    expect bilinear_restricts(z0, z1, u, a, b, c, d)
 ```
 
 ## References

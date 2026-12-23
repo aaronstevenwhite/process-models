@@ -11,7 +11,7 @@ In a local project, set the `reading` dependency to the path of this package bef
 For a published version, install Quivers with the `layers` extra using Python 3.14 or later, and run `qvr add` with the package's publisher-qualified name from the directory containing your project's `qvr.toml`.
 
 ```sh
-python -m pip install 'quivers[layers]>=0.96'
+python -m pip install 'quivers[layers]>=0.97'
 qvr add @aaronstevenwhite.io/reading
 ```
 
@@ -56,7 +56,7 @@ Run `python -m pytest -q checks` in this package directory for the host checks, 
 
 ## Versions
 
-The manifest identifies version 0.1.0 and requires Quivers >=0.96. The workspace README describes [how versions are published](https://github.com/aaronstevenwhite/process-models#releases). See the [changelog](CHANGELOG.md) for changes and migration notes.
+The manifest identifies version 0.1.0 and requires Quivers >=0.97. The workspace README describes [how versions are published](https://github.com/aaronstevenwhite/process-models#releases). See the [changelog](CHANGELOG.md) for changes and migration notes.
 
 ## License
 

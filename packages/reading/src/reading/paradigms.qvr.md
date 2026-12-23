@@ -7,15 +7,19 @@ The analysis of a gaze-contingent experiment needs to know which characters a re
 
 ## The moving window
 
-In the moving-window paradigm ([McConkie & Rayner, 1975](https://doi.org/10.3758/BF03203972)), characters are visible only near the gaze and the rest of the text is masked. Let the window extend $a$ character positions backward and $b$ forward in the direction of reading, and let $e$ be the last position of the line. At gaze $g$, the visible positions run from $\max(0, g - a)$ to $\min(e, g + b)$ in left-to-right text and from $\max(0, g - b)$ to $\min(e, g + a)$ in right-to-left text, since reading forward is toward smaller positions there.
+In the moving-window paradigm ([McConkie & Rayner, 1975, p. 579](https://doi.org/10.3758/BF03203972)), characters are visible only near the gaze and the rest of the text is masked. Let the window extend $a$ character positions backward and $b$ forward in the direction of reading, and let $e$ be the last position of the line. At gaze $g$, the visible positions run from $\max(0, g - a)$ to $\min(e, g + b)$ in left-to-right text and from $\max(0, g - b)$ to $\min(e, g + a)$ in right-to-left text, since reading forward is toward smaller positions there.
 
-`moving_window` returns these two positions as a `Window`, whose `low` and `high` are both visible. This differs from a [`Region`](../reading.qvr.md), whose `stop` is excluded. The extents are counted in character positions, and so they include the spaces between words. When the whole window falls outside the line, `low` exceeds `high` and no position is visible.
+`moving_window(direction, gaze, backward, forward, end)` returns these two positions as a `Window`, whose `low` and `high` are both visible. This differs from a [`Region`](../reading.qvr.md), whose `stop` is excluded. The direction is a `Direction` of that module, either `R.LeftToRight` or `R.RightToLeft`.
+
+The extents are counted in character positions, and so they include the spaces between words. When the whole window falls outside the line, `low` exceeds `high` and no position is visible.
 
 ## The boundary
 
-In the boundary paradigm ([Rayner, 1975](https://doi.org/10.1016/0010-0285(75)90005-5)), a word is replaced by a preview until the eyes cross an invisible boundary. `before_boundary` states whether the preview is still shown, given the positions fixated so far. The preview is gone once any fixation has landed at or beyond the boundary in the direction of reading. A regression back across the boundary thus does not restore the preview, and with no fixations the preview is shown.
+In the boundary paradigm ([Rayner, 1975](https://doi.org/10.1016/0010-0285(75)90005-5)), a word is replaced by a preview until the eyes cross an invisible boundary. `before_boundary[Fixation](direction, fixations, boundary)` states whether the preview is still shown, given the positions fixated so far. The preview is gone once any fixation has landed at or beyond the boundary in the direction of reading. A regression back across the boundary thus does not restore the preview, and with no fixations the preview is shown.
 
 `before_boundary` takes the direction of reading, as `moving_window` does. In left-to-right text, the preview is shown while no fixated position is greater than or equal to the boundary. In right-to-left text, where reading proceeds toward smaller positions, it is shown while no fixated position is less than or equal to the boundary.
+
+Neither function has an effect or a failure case, and neither checks that an extent or a position is nonnegative. The block below defines the `Window` record and the two functions.
 
 ```qvr
 import reading as R
@@ -57,9 +61,11 @@ test "visibility follows gaze and the direction of the display" =
     expect visibility_example()
 ```
 
-Neither end of the line limits the window in this test. The last test of the next fence places the gaze at positions 2 and 58 of a line that ends at position 60, with 3 characters visible behind the gaze and 14 ahead of it. The window is then cut off at 0 and at 60: it spans 0 to 16 and 55 to 60 in left-to-right text, and 0 to 5 and 44 to 60 in right-to-left text. The second test of that fence checks the boundary in right-to-left text, where a fixation at 45 leaves a preview at 40 in place and a fixation at 40 removes it for the rest of the trial.
+Neither end of the line limits the window in the first test, and it checks the boundary in left-to-right text only. The three tests in the block below cover the remaining cases.
 
-The second test covers the history of fixations. Before any fixation the preview is shown, and a regression to position 39 after a fixation at 40 does not bring it back.
+The second test covers the history of fixations in left-to-right text. Before any fixation the preview is shown, and a regression to position 39 after a fixation at 40 does not bring it back. The third test checks the boundary in right-to-left text, where a fixation at 45 leaves a preview at 40 in place and a fixation at 40 removes it for the rest of the trial.
+
+The fourth test places the gaze at positions 2 and 58 of a line that ends at position 60, with 3 characters visible behind the gaze and 14 ahead of it. The window is then cut off at 0 and at 60: it spans 0 to 16 and 55 to 60 in left-to-right text, and 0 to 5 and 44 to 60 in right-to-left text.
 
 ```qvr
 define boundary_history() : Bool !{} =

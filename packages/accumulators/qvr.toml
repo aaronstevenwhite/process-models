@@ -1,8 +1,8 @@
 [package]
 name = "accumulators"
 version = "0.1.0"
-quivers = ">=0.96"
-modules = ["accumulators"]
+quivers = ">=0.97"
+modules = ["accumulators", "accumulators.ballistic", "accumulators.race"]
 description = "Scores a choice and its latency under the Wiener diffusion model or a race of linear ballistic accumulators."
 source = "src"
 examples = ["passage_at_zero"]

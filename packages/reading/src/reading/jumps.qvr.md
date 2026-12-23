@@ -11,9 +11,13 @@ While the rates $r_1, \ldots, r_K$ stay fixed, the waiting time $u$ until the ne
 
 $$\log\big(R e^{-Ru}\big) + \log \frac{r_j}{R} = \log r_j - uR.$$
 
-`next_jump` samples a waiting time and an event with the `random` effect, at the sites `jump.wait` and `jump.event`. It returns `D.Ok(D.None)` if every rate is zero, since no event will then occur, and `D.Err(InvalidRates)` if a rate is negative or the total is not finite.
+A `Jump` record holds the wait `elapsed` and the number `event` of the event, counted from zero. The same law describes a race of exponential clocks, one for each event, in which the clock of event $k$ rings at a unit-rate exponential time divided by $r_k$. The first clock to ring is the event and its time is the wait.
 
-`jump_score` gives the log density of an observed `Jump`, and `wait_score` gives the log probability $-uR$ that nothing happens for a time $u$. Events are numbered from zero. Neither scoring function has an effect or returns an error. Each returns $-\infty$ for rates that `next_jump` would refuse and for a time that is negative or not finite, and `jump_score` also returns $-\infty$ for an event whose rate is zero or whose number is out of range. A score of $-\infty$ thus does not distinguish an invalid argument from an impossible observation.
+`jump_from(rates, clocks)` reads a jump from a tensor of unit-rate times in this way, and it has no effect. It returns `D.Ok(D.None)` if every rate is zero, since no event will then occur, and `D.Err(InvalidRates)` if a rate is negative or the total is not finite. A clock whose rate is zero never rings. `next_jump[Event](rates)` is the program that samples one unit-rate exponential time for each event and returns the result of `jump_from`.
+
+`jump_score` gives the log density of an observed jump, and `wait_score` gives the log probability $-uR$ that nothing happens for a time $u$. Each returns a `D.Result` whose error is a `JumpProblem`, and each has no effect.
+
+The scores report `InvalidRates` for rates that `jump_from` would refuse. They otherwise report `InvalidJump` for a wait that is negative or not finite, and `jump_score` reports it also for an event whose number is out of range. A valid jump to an event whose rate is zero is an impossible observation, and `jump_score` returns `D.Ok` of $-\infty$ for it.
 
 ## A path
 
@@ -21,9 +25,13 @@ For a sequence of events, where the rates before event $i$ are $r^{(i)}$, follow
 
 $$\log p = \sum_i \Big(\log r^{(i)}_{j_i} - u_i R^{(i)}\Big) - u^{*} R^{*}.$$
 
-`path_score` computes this from a tensor of steps, each a `PathStep` that holds the rates in force and the observed jump. It folds the jump scores along the steps and adds the score of the final interval once. The caller supplies the rates of every step, which usually depend on the events so far, and `path_score` does not check that they do.
+The final term is needed whenever observation ends at a fixed time, since the absence of further events is also informative.
 
-The final term is needed whenever observation ends at a fixed time, since the absence of further events is also informative. With no steps, only the final interval is scored, and a step whose event is impossible makes the whole path impossible.
+The module states this likelihood as two programs. `jump_steps[Event, Step]` takes the rates of every step as a matrix with the waits and the events as vectors, and it observes each wait from an exponential distribution at the total rate of its step and each event from a categorical distribution with probabilities proportional to the rates. `jump_path` runs `jump_steps` and then observes the final interval as right-censored. Since a clock of total rate $R^{*}$ outlasts $u^{*}$ exactly when a unit-rate clock outlasts $R^{*} u^{*}$, the program observes that product under a unit-rate exponential, which allows $R^{*}$ to be zero.
+
+`path_score[Event, Step]` computes the same quantity from a tensor of steps, each a `PathStep` that holds the rates in force and the observed jump. It validates the path and returns the weight of `jump_path`, which it reads with the `weigh` handler of `std.weights`. `jump_score` and `wait_score` are likewise the weights of `jump_steps` at one step and of `jump_path` at no steps. The caller provides the rates of every step, which usually depend on the events so far, and `path_score` takes them as given.
+
+`path_score` reports the first of the following that applies: the problem of the first step along the path that has one, `InvalidRates` for the rates of the final interval, and `InvalidJump` for a final wait that is negative or not finite. With no steps, only the final interval is scored, and a step whose event has rate zero makes the whole path impossible, with a score of $-\infty$. `jump_steps` and `jump_path` validate nothing.
 
 [`chronometry.races`](https://github.com/quivers-dev/timeseries/blob/main/packages/chronometry/src/chronometry/races.qvr.md) scores a race among processes with other distributions of finishing times.
 
@@ -198,7 +206,13 @@ define path_weight[Event : Nat, Step : Nat](
 
 ## Examples
 
-The test below covers three boundary cases. Without any jump, a path observed for 2 units at total rate 1 has log probability $-2$, which the test compares exactly. A step whose event has rate zero, and a step whose event is not one of the possible events, each give a path of probability zero, whatever the final interval.
+The first test below covers the boundary cases of a path. Without any jump, a path observed for 2 units at total rate 1 has log probability $-2$, which the test compares exactly, and a step whose event has rate zero gives a path of probability zero. A step whose event is not one of the possible events is refused as `InvalidJump`, as is that step followed by a step with a negative rate, since the first problem along the path is reported. A final wait of $-1$ is refused in the same way.
+
+The second and third tests check the refusals of `jump_from` and of the two scores. A negative or infinite rate is refused as `InvalidRates`, and rates that are all zero end the sequence with `D.Ok(D.None)`. The scores refuse a negative rate, an event numbered 2 of two, and a negative wait, and `jump_score` gives an event of rate zero a probability of zero.
+
+The fourth test reads two jumps from fixed clocks. With unit times of 1 and 1 and rates of 2 and $0.5$, the clocks ring at $0.5$ and 2, and so the jump is to the first event after $0.5$. With rates of 0 and 4, the first clock never rings, however early its unit time, and the jump is to the second event after $0.25$.
+
+The last two tests of the block draw `next_jump` itself, once at each of 4000 positions of a scan, at rates 1 and 3 under a fixed seed. The frequency of waits of at most $0.25$ must lie within $0.031$ of $1 - e^{-1} = 0.6321205588285577$, and the frequency of the second event within $0.028$ of $0.75$. Each tolerance is four binomial standard deviations at 4000 draws.
 
 ```qvr
 define edge_paths() : Bool !{} =
@@ -305,7 +319,11 @@ test "seeded jumps choose each event in proportion to its rate" [numbers=float64
     expect jump_frequency(draw_ticks(), [1.0, 3.0], 1) == 0.75 within 0.028
 ```
 
-The second test checks the sampler. A negative or infinite rate is refused as `InvalidRates`, and rates that are all zero end the sequence with `Ok(None)`. The test makes no draw, since `qvr test` installs no handler for the `Random` effect, and so it does not check which event the sampler returns or how long it waits. This module does not score a path with possible events. [The SWIFT example](examples/swift.qvr.md) checks `jump_score` for one event against the score of an exponential race in `chronometry.races`, and `path_score` for a path of two events and a final interval.
+The block below compares the scores with the closed forms. The property requires `jump_score` to equal $\log r_j - uR$ to within $10^{-12}$, or to have probability zero where the event has rate zero, at 36 cases that cross the rates, three waits, and both events. The next test scores a path of two events and a final interval of 2 against the sum of its terms, once with a final total rate of 1 and once with $3.5$. The test after it checks that `wait_score` gives a wait of $0.4$ at total rate $3.5$ the value $-0.4 \times 3.5$.
+
+The last test covers two boundary cases. A path with no steps whose final interval has a negative rate is refused as `InvalidRates`, and a wait of zero has a score of exactly zero, that is, a probability of one.
+
+[The SWIFT example](examples/swift.qvr.md) uses `jump_path` in the likelihood of a history, and it checks `jump_score` and `path_score` at inputs of its own.
 
 ```qvr
 define jump_law(r0 : Int, r1 : Int, wait : Int, event : Int) : Bool !{} =
@@ -341,4 +359,32 @@ define path_law() : Bool !{} =
 
 test "the path program's weight is the sum of the jump scores and the censored final wait" [numbers=float64] =
     expect path_law()
+
+#! Nothing happens for 0.4 at rates of total 3.5, with log probability
+#! -0.4 * 3.5.
+define wait_law() : Bool !{} =
+    let scored <- wait_score[2]([1.5, 2.0], 0.4)
+    case scored
+        D.Ok(score) =>
+            return abs(score - (0.0 - 0.4 * 3.5)) < 1e-12
+        D.Err(_) =>
+            return false
+
+test "the wait score is minus the wait times the total rate" [numbers=float64] =
+    expect wait_law()
+
+#! A path whose final interval has a negative rate is refused, and a wait
+#! of zero at any total rate has probability one.
+define boundary_waits() : Bool !{} =
+    let quiet : PathStep[2] = {rates = [1.0, 1.0], jump = {elapsed = 0.25, event = 0}}
+    let terminal <- path_score[2, 0](for i : Fin 0. quiet, [-1.0, 2.0], 1.0)
+    let instant <- wait_score[2]([1.5, 2.0], 0.0)
+    case (terminal, instant)
+        (D.Err(InvalidRates), D.Ok(score)) =>
+            return score == 0.0
+        _ =>
+            return false
+
+test "invalid final rates are refused and a wait of zero is certain" [numbers=float64] =
+    expect boundary_waits()
 ```

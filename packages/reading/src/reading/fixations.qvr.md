@@ -3,7 +3,7 @@ title: "Measures derived from fixations"
 description: "First fixation, gaze duration, go-past, selective go-past, and total time for a region, with nonoverlapping increments of these measures."
 ---
 
-A study of reading needs to know how long a reader spent on a region and how much of that time was rereading. A recording of eye movements gives a scanpath, that is, the sequence of fixations with their locations and durations. Analyses of reading usually summarize the scanpath by a few measures for each region ([Rayner, 1998](https://doi.org/10.1037/0033-2909.124.3.372)), which differ in how much of the rereading they include. This module computes those measures for a target region, together with a decomposition of them into parts that do not overlap.
+A study of reading needs to know how long a reader spent on a region and how much of that time was rereading. A recording of eye movements gives a scanpath, that is, the sequence of fixations with their locations and durations. Analyses of reading usually summarize the scanpath by a few measures for each region (see [Rayner, 1998](https://doi.org/10.1037/0033-2909.124.3.372), for a review), which differ in how much of the rereading they include. This module computes those measures for a target region, together with a decomposition of them into parts that do not overlap.
 
 ## The measures
 
@@ -19,13 +19,15 @@ The first pass on $r$ begins at the first fixation on $r$, provided that no regi
 | selective go-past time | the fixations on $r$ within the go-past interval |
 | total time | all fixations on $r$ in the trial |
 
-The first four measures are `C.Missing` for a region that was skipped, while the total time is then the time spent on later visits, or zero when there are none. If the trial ends before the eyes move beyond $r$, the go-past time and the selective go-past time are known only to be at least the time so far, and each is returned as the lower bound `C.AtLeast`. The gaze duration is likewise a lower bound when the trial ends before the eyes leave $r$ on the first pass, since Rayner (1998) defines it over the fixations made before the eyes move off the region.
+`measures[Step](fixations, target)` returns the first four as values of the `Duration` type of [`chronometry`](https://github.com/quivers-dev/timeseries/blob/main/packages/chronometry/src/chronometry.qvr.md), which the module imports as `C`, and the total time as a real number. All four are `C.Missing` for a region that was skipped, while the total time is then the time spent on later visits, or zero when there are none.
+
+When a trial ends before the eyes move beyond $r$, the go-past time and the selective go-past time are known only to be at least the time so far, and each is returned as the lower bound `C.AtLeast`. The gaze duration is likewise a lower bound when the trial ends before the eyes leave $r$ on the first pass, since we define it over the fixations made before the eyes move off the region. A complete measure is returned as the exact time `C.Time`.
 
 `measures` also returns two facts about regressions. The count `regressions_in` is the number of fixations on $r$ whose preceding fixation was on a region beyond $r$, whether or not $r$ was skipped on the first pass. The flag `first_pass_regression` states whether the eyes went to an earlier region when they first left $r$.
 
 ## Increments
 
-The measures overlap, and so models fit to each of them separately count some fixations more than once. `increments` gives five nonnegative parts that do not overlap and from which the measures are sums:
+The measures overlap, and so models fit to each of them separately count some fixations more than once. `increments[Step](fixations, target)` gives five nonnegative parts that do not overlap and from which the measures are sums:
 
 $$
 \begin{aligned}
@@ -36,15 +38,19 @@ $$
 \end{aligned}
 $$
 
-The flag `advanced` states whether the eyes moved beyond $r$ before the trial ended. When it is false, the sum for the go-past time is the lower bound that `measures` returns. `increments` returns `D.None` for a region that was skipped on the first pass, and so the time of later visits to a skipped region is available only as the total time of `measures`.
+The fields of `Increments` hold the parts in the order `first`, `rest_of_gaze`, `target_returns_before_advance`, `earlier_before_advance` and `target_returns_after_advance`. The flag `advanced` states whether the eyes moved beyond $r$ before the trial ended. When it is false, the sum for the go-past time is the lower bound that `measures` returns.
+
+`increments` returns `D.None` for a region that was skipped on the first pass, and so the time of later visits to a skipped region is available only as the total time of `measures`.
 
 ## Computing the measures
 
-Every measure is a function of one pass over the fixations in temporal order. The pass carries a small state: whether the first pass on $r$ has started, whether the eyes have moved beyond $r$, whether they have left it, the region fixated last, and the running sums. `advance` updates this state with one fixation, and `summarize` folds it along a tensor of fixations.
+Every measure is a function of one pass over the fixations in temporal order. The pass keeps a small state: whether the first pass on $r$ has started, whether the eyes have moved beyond $r$, whether they have left it, the region fixated last, and the running sums. `advance` updates this state with one fixation, and `summarize` folds it along a tensor of fixations.
 
 The region fixated last decides whether an entry into $r$ comes from a region beyond it and thus counts as a regression into $r$. A fold returns only the final state, which is all that the measures need. A scan with the same step would give the state after each fixation, for an analysis that needs the measures as the trial unfolds.
 
 Both exported functions take the number of fixations `Step` as a static dimension, and neither has an effect or a failure case. A fixation with a negative duration is summed like any other, and so the parts are nonnegative only when the durations are.
+
+The block below defines the three exported records, the private state and its step, and the two exported functions. The private `bounded` returns an elapsed time as `C.Time` when its measure is complete and as `C.AtLeast` otherwise, and `measures` applies it to the gaze duration and to the two go-past times.
 
 ```qvr
 import chronometry as C
@@ -113,9 +119,11 @@ The first test uses the seven fixations in the table below, with durations in mi
 
 Region 2 has a first fixation of 250, a gaze duration and a go-past time of 350, and a total time of 470, since its last visit occurs after the eyes moved on to region 4. That visit follows a fixation on region 3, and so it counts as one regression into region 2. Region 3 is skipped on the first pass and has a total time of 150.
 
-The eyes never move beyond region 4, so its go-past time is at least $300 + 150 + 120 + 200 = 770$, of which 500 were spent on the region itself, and its selective go-past time is at least 500. Since the eyes first left region 4 for region 3, its first-pass regression flag is set.
+The eyes leave region 4 for region 3 after one fixation, and so its gaze duration is the exact time 300. They never move beyond region 4, so its go-past time is at least $300 + 150 + 120 + 200 = 770$, of which 500 were spent on the region itself, and its selective go-past time is at least 500. Since the eyes first left region 4 for region 3, its first-pass regression flag is set.
 
-The second test computes the increments of the same scanpath without its first fixation. For region 2 the parts are 250, 100, 0, 0 and 120, and the eyes advanced. For region 4 they are 300, 0, 200, 270 and 0, and the eyes did not advance.
+In the second test the trial ends during the first pass, after a fixation of 200 on region 1 and one of 250 on region 2, which is the target. The first fixation is the exact time 250, while the gaze duration, the go-past time and the selective go-past time are each the lower bound 250, and the total time is 250.
+
+The third test computes the increments of the scanpath in the table without its first fixation. For region 2 the parts are 250, 100, 0, 0 and 120, and the eyes advanced. For region 4 they are 300, 0, 200, 270 and 0, and the eyes did not advance. Region 3 is skipped, and it has no increments.
 
 ```qvr
 define single(region : Int, duration : Real) : Fixation !{} =
@@ -133,9 +141,9 @@ define measures_fixture() : Bool !{} =
     let second <- measures[7](path, 2)
     let third <- measures[7](path, 3)
     let fourth <- measures[7](path, 4)
-    case (second.first_fixation, second.gaze, second.go_past, third.gaze, fourth.go_past, fourth.selective_go_past)
-        (C.Time(first), C.Time(gaze), C.Time(past), C.Missing, C.AtLeast(censored), C.AtLeast(selective)) =>
-            return first == 250.0 && gaze == 350.0 && past == 350.0 && second.total == 470.0 && second.regressions_in == 1 && third.total == 150.0 && censored == 770.0 && selective == 500.0 && fourth.total == 500.0 && fourth.first_pass_regression
+    case (second.first_fixation, second.gaze, second.go_past, third.gaze, fourth.gaze, fourth.go_past, fourth.selective_go_past)
+        (C.Time(first), C.Time(gaze), C.Time(past), C.Missing, C.Time(gaze4), C.AtLeast(censored), C.AtLeast(selective)) =>
+            return first == 250.0 && gaze == 350.0 && past == 350.0 && second.total == 470.0 && second.regressions_in == 1 && third.total == 150.0 && gaze4 == 300.0 && censored == 770.0 && selective == 500.0 && fourth.total == 500.0 && fourth.first_pass_regression
         _ =>
             return false
 
@@ -169,7 +177,7 @@ test "joint increments retain the phase of refixations and incomplete advance" =
     expect increments_fixture()
 ```
 
-The third test covers a trial with no fixations. Its measures are those of a skipped region: the first four are missing, and the total time and the count of regressions are zero.
+The fourth test covers a trial with no fixations, whose measures are those of a skipped region. The test checks that the first fixation and the go-past time are missing, that the trial has no increments, and that the total time and the count of regressions are zero.
 
 ```qvr
 define empty_fixture() : Bool !{} =
