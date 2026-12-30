@@ -1,0 +1,24 @@
+name: Inspect published interfaces
+
+on:
+  push:
+    branches: [main, feat/process-models-workspace]
+    paths: [.github/workflows/inspect-claims.yml, .github/actions/setup-qvr/action.yml, .github/review/**]
+
+permissions:
+  contents: read
+
+jobs:
+  review:
+    runs-on: ubuntu-latest
+    timeout-minutes: 210
+    env:
+      OMP_NUM_THREADS: "1"
+      GIT_TERMINAL_PROMPT: "0"
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/setup-qvr
+      - name: Check the reviewed claims against the published sources and the members
+        run: qvr ci provenance-check .github/review/*.json
