@@ -1,0 +1,26 @@
+{
+  "name": "reading_from_response_models",
+  "release": "0.1.0",
+  "kind": "package",
+  "sources": [
+    "@did:plc:34mbm5v3umztwvvgnttvcz6e/response_models@0.1.0"
+  ],
+  "targets": [
+    "reading@0.1.0"
+  ],
+  "pairs": [
+    {
+      "source": {
+        "release": 0,
+        "path": "response_models.likelihood.fixation"
+      },
+      "target": {
+        "release": 0,
+        "path": "reading.sequences.lognormal_fixation"
+      },
+      "relation": "adapted",
+      "change": "major",
+      "note": "The location logits now form a vector whose length is a static argument. The duration comes from chronometry and the result uses observation.Problem."
+    }
+  ]
+}
