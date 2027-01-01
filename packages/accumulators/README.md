@@ -10,11 +10,11 @@ The three modules of the package are [literate programs](https://quivers.dev/ref
 
 Given the parameters of a diffusion or of a set of ballistic accumulators, the package returns the log joint density of an observed response and its latency, or the log probability that no response occurred by a deadline. For the ballistic race it also gives the finishing time of one accumulator as a distribution and a program that draws the outcome of a race. It does not fit parameters, and it does not simulate the diffusion.
 
-Use Python 3.14 or later and Quivers >=0.99 with its `layers` extra. In a checkout of this workspace, set the `accumulators` dependency of your project to the path of this package, for instance `accumulators = { path = "../../packages/accumulators" }` from a client in the workspace's `examples` directory, and run `qvr lock`. From the registry, install Quivers and run `qvr add` with the publisher-qualified name of the package from the directory that contains your project's `qvr.toml`.
+Use Python 3.14 or later and Quivers >=0.100 with its `layers` extra. In a checkout of this workspace, set the `accumulators` dependency of your project to the path of this package, for instance `accumulators = { path = "../../packages/accumulators" }` from a client in the workspace's `examples` directory, and run `qvr lock`. From the registry, install Quivers and run `qvr add` with the publisher-qualified name of the package from the directory that contains your project's `qvr.toml`.
 
 ```sh
-python -m pip install 'quivers[layers]>=0.99'
-qvr add @aaronstevenwhite.io/accumulators
+python -m pip install 'quivers[layers]>=0.100'
+qvr add @aaronstevenwhite.io/process_models/accumulators
 ```
 
 The registry name resolves only for published versions.
@@ -35,9 +35,9 @@ The interface has three records and one family. A `Diffusion` holds the boundary
 
 `wiener_score` takes a `Diffusion`, a `Boundary`, and a latency, and returns the log joint density of that boundary and latency. `ballistic_passage` takes a `Ballistic` and a decision time and returns a `Passage`. `ballistic_score[Clock]` takes a tensor of `Clock` accumulators, a shared nondecision delay, and a `Record` of [`chronometry.races`](https://github.com/quivers-dev/timeseries/tree/v0.1.0/packages/chronometry), which is either a winner with its time or a deadline, and returns the log joint density of the winner and its time or the log probability that no accumulator finished by the deadline. The type checker establishes that the tensor has exactly `Clock` entries, and the score checks the winner's position when it runs.
 
-`BallisticFinish` is the distribution of one accumulator's finishing time, which a program can observe, censor, or sample, and `BallisticClock` presents it as a `LatencyLaw` of `chronometry`. `ballistic_race[Clock]` is the program whose weight `ballistic_score` returns. It observes a finishing time for every clock, with every clock but the winner right-censored. `ballistic_outcome[Clock]` samples a finishing time for every clock and returns the first finish or the deadline.
+`BallisticFinish` is the distribution of one accumulator's finishing time, which a program can observe, censor, or sample, and `BallisticClock` presents it as a `LatencyLaw` of `timeseries/chronometry`. `ballistic_race[Clock]` is the program whose weight `ballistic_score` returns. It observes a finishing time for every clock, with every clock but the winner right-censored. `ballistic_outcome[Clock]` samples a finishing time for every clock and returns the first finish or the deadline.
 
-`wiener_score`, `ballistic_passage`, and `ballistic_score` have no effect. `ballistic_outcome` and the sampler of `BallisticFinish` draw random numbers. Each of the first three returns a `Result` whose error is a `Problem` of [`observation`](https://github.com/quivers-dev/timeseries/tree/v0.1.0/packages/observation): `InvalidParameters` for a record outside its domain, `InvalidObservation` for a time or winner outside its domain, and `NoAlternatives` for a race without accumulators.
+`wiener_score`, `ballistic_passage`, and `ballistic_score` have no effect. `ballistic_outcome` and the sampler of `BallisticFinish` draw random numbers. Each of the first three returns a `Result` whose error is a `Problem` of [`timeseries/observation`](https://github.com/quivers-dev/timeseries/tree/v0.1.0/packages/observation): `InvalidParameters` for a record outside its domain, `InvalidObservation` for a time or winner outside its domain, and `NoAlternatives` for a race without accumulators.
 
 Under both models, a positive latency no later than the delay is an impossible observation with the score $-\infty$. Each module states the full conditions and the order in which they are checked. The distribution and the two programs do not validate their parameters.
 
@@ -61,7 +61,7 @@ Seeded runs of 4000 draws compare the sampler of `BallisticFinish` with the pass
 
 ## Versions
 
-The manifest identifies the initial development version, 0.1.0, which requires Quivers >=0.99, and the supported runtime is Python 3.14 or later. No release of the workspace has been tagged. See the [changelog](CHANGELOG.md) for changes and migration notes.
+The manifest identifies version 0.1.0, which requires Quivers >=0.100, and the supported runtime is Python 3.14 or later. Workspace release 0.1.0 publishes `accumulators` at 0.1.0 under `aaronstevenwhite.io`, and `qvr add @aaronstevenwhite.io/process_models/accumulators` adds it to a project. See the [changelog](CHANGELOG.md) for changes and migration notes.
 
 ## License
 

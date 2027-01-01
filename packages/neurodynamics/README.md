@@ -13,8 +13,8 @@ In a checkout, set the `neurodynamics` dependency of your project to the path of
 For a published version, install Quivers with the `layers` extra using Python 3.14 or later, and run `qvr add` with the package's publisher-qualified name from the directory containing your project's `qvr.toml`.
 
 ```sh
-python -m pip install 'quivers[layers]>=0.99'
-qvr add @aaronstevenwhite.io/neurodynamics
+python -m pip install 'quivers[layers]>=0.100'
+qvr add @aaronstevenwhite.io/process_models/neurodynamics
 ```
 
 ## Interface
@@ -38,7 +38,7 @@ The three log likelihoods of `neurodynamics.states` return a `D.Result[ChainProb
 
 `forward_log_likelihood` takes the weights of the state at the first observation, whereas `chain_log_likelihood` and `switching_log_likelihood` take the weights of the state before it. Each returns `D.Ok` of $-\infty$ for a valid recording that is impossible under the model and `D.Ok` of zero for an empty recording. `switching` takes its symbols as indices of type `Fin K` and always returns the integer 0, so that its value carries no information and its weight is the probability of the symbols. It validates nothing, and `switching_log_likelihood` is the validated way to read that weight.
 
-[`eeg`](https://github.com/quivers-dev/timeseries/tree/v0.1.0/packages/eeg), [`meg`](https://github.com/quivers-dev/timeseries/tree/v0.1.0/packages/meg), and [`fmri`](https://github.com/quivers-dev/timeseries/tree/v0.1.0/packages/fmri) model the measurement of neural activity, and [`convolution`](https://github.com/quivers-dev/timeseries/tree/v0.1.0/packages/convolution) gives the response of a linearized model at each frequency. The manifest declares three dependencies: `convolution`, whose Erlang density `neurodynamics.synapses` uses for the impulse response of a synapse; [`clocks`](https://github.com/quivers-dev/timeseries/tree/v0.1.0/packages/clocks), whose grids give the Jansen–Rit example the times of its longest run; and `fmri`, which the fMRI example uses.
+[`timeseries/eeg`](https://github.com/quivers-dev/timeseries/tree/v0.1.0/packages/eeg), [`timeseries/meg`](https://github.com/quivers-dev/timeseries/tree/v0.1.0/packages/meg), and [`timeseries/fmri`](https://github.com/quivers-dev/timeseries/tree/v0.1.0/packages/fmri) model the measurement of neural activity, and [`timeseries/convolution`](https://github.com/quivers-dev/timeseries/tree/v0.1.0/packages/convolution) gives the response of a linearized model at each frequency. The manifest declares three dependencies: `timeseries/convolution`, whose Erlang density `neurodynamics.synapses` uses for the impulse response of a synapse; [`timeseries/clocks`](https://github.com/quivers-dev/timeseries/tree/v0.1.0/packages/clocks), whose grids give the Jansen–Rit example the times of its longest run; and `timeseries/fmri`, which the fMRI example uses.
 
 ## Examples
 
@@ -55,7 +55,7 @@ The seeded tests of the noisy column and of the prior compare a mean square with
 
 ## Versions
 
-The manifest identifies version 0.1.0 and requires Quivers >=0.99. The package can be used from a checkout by path, and the publisher-qualified name resolves only for a version that has been published to the registry. See the [changelog](CHANGELOG.md) for changes and migration notes.
+The manifest identifies version 0.1.0 and requires Quivers >=0.100. The package can be used from a checkout by path, and the publisher-qualified name resolves only for a version that has been published to the registry. See the [changelog](CHANGELOG.md) for changes and migration notes.
 
 ## License
 

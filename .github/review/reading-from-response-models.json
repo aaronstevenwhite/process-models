@@ -3,10 +3,10 @@
   "release": "0.1.0",
   "kind": "package",
   "sources": [
-    "@did:plc:34mbm5v3umztwvvgnttvcz6e/response_models@0.1.0"
+    "@did:plc:34mbm5v3umztwvvgnttvcz6e/parser_linking/response_models@0.1.0"
   ],
   "targets": [
-    "reading@0.1.0"
+    "process_models/reading@0.1.0"
   ],
   "pairs": [
     {

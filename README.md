@@ -1,4 +1,6 @@
-# Process models
+# Process Models
+
+[![Check](https://github.com/aaronstevenwhite/process-models/actions/workflows/check.yml/badge.svg?branch=main)](https://github.com/aaronstevenwhite/process-models/actions/workflows/check.yml)
 
 Many theories of the mind and brain take the form of a model of the process that produces a measurement: evidence that accumulates until a response is made, attention that moves from word to word as a text is read, or regions of the brain that excite and inhibit one another. Such a model makes claims that go beyond the measurement itself, and it predicts data only when it is paired with a model of how the measurement is taken. This workspace provides [QVR](https://quivers.dev/reference/qvr/) packages that state models of this kind. They take clocks, latency distributions, noise models, convolution kernels, and models of the fMRI signal from the [Time Series](https://github.com/quivers-dev/timeseries) workspace, and each can be installed separately.
 
@@ -8,18 +10,22 @@ The collection covers three kinds of process: the accumulation of evidence towar
 
 ## Getting started
 
-Use Python 3.14 and Quivers 0.99.0 with its `layers` extra, the versions that the checks in this repository install. From a checkout, run `qvr ci layout` at the workspace root to check the member manifests and list the members. Then run `qvr ci source --member accumulator_deadline` to check the linked client. The command stages the client's dependencies, builds it against the `accumulators` member by path and runs its one test. The expected result is a successful build and one passing test. The client is [Scoring two candidate accumulators](examples/accumulator_deadline/src/accumulator_deadline.qvr.md).
+Use Python 3.14 and Quivers 0.100.0 with its `layers` extra, the versions that the checks in this repository install. From a checkout, run `qvr ci layout` at the workspace root to check the member manifests and list the members. Then run `qvr ci source --member accumulator_deadline` to check the linked client. The command stages the client's dependencies, builds it against the `accumulators` member by path and runs its one test. The expected result is a successful build and one passing test. The client is [Scoring two candidate accumulators](examples/accumulator_deadline/src/accumulator_deadline.qvr.md).
 
-To use a member in a project of your own from the registry, install Quivers with the `layers` extra and run `qvr add` with the publisher-qualified name of the package from the directory that contains your project's `qvr.toml`. The Releases section gives the publication status.
+### Use a package
+
+Install Quivers with the `layers` extra using Python 3.14 or later, and run `qvr add` from the directory that contains the project's `qvr.toml`, with the name of one package, as `@aaronstevenwhite.io/process_models/reading` below.
 
 ```sh
-python -m pip install 'quivers[layers]>=0.99'
-qvr add @aaronstevenwhite.io/reading
+python -m pip install 'quivers[layers]>=0.100'
+qvr add @aaronstevenwhite.io/process_models/reading
 ```
+
+[Releases](#releases) describes how versions are checked and published.
 
 ## Packages
 
-The table lists the members in manifest order. No member depends on another. From Time Series, `accumulators` depends on `chronometry` and `observation`, `reading` on those two and `clocks`, and `neurodynamics` on `clocks`, `convolution`, and `fmri`. The workspace has no optional integrations.
+The table lists the members in manifest order. No member depends on another. From Time Series, `accumulators` depends on `timeseries/chronometry` and `timeseries/observation`, `reading` on those two and `timeseries/clocks`, and `neurodynamics` on `timeseries/clocks`, `timeseries/convolution`, and `timeseries/fmri`. The workspace has no optional integrations.
 
 | Member | Purpose | Direct siblings |
 | --- | --- | --- |
@@ -29,7 +35,7 @@ The table lists the members in manifest order. No member depends on another. Fro
 
 ## Examples
 
-- [Scoring two candidate accumulators](examples/accumulator_deadline/src/accumulator_deadline.qvr.md) asks what a trial without a response contributes to a likelihood under a race of linear ballistic accumulators. It uses `accumulators` and the race records of `chronometry`, and it is in `examples/accumulator_deadline`. Run `qvr ci source --member accumulator_deadline` at the workspace root to check it.
+- [Scoring two candidate accumulators](examples/accumulator_deadline/src/accumulator_deadline.qvr.md) asks what a trial without a response contributes to a likelihood under a race of linear ballistic accumulators. It uses `accumulators` and the race records of `timeseries/chronometry`, and it is in `examples/accumulator_deadline`. Run `qvr ci source --member accumulator_deadline` at the workspace root to check it.
 
 ## Development
 
@@ -63,9 +69,9 @@ On pull requests and pushes to `main`, the layout job checks the member manifest
    and use these commands.
 
    ```sh
-   git tag -a v0.1.0 -m "Process models 0.1.0"
+   git tag -a v0.1.0 -m "Process Models 0.1.0"
    git push origin v0.1.0
-   gh release create v0.1.0 --verify-tag --title "Process models 0.1.0" --notes-file release-notes.md
+   gh release create v0.1.0 --verify-tag --title "Process Models 0.1.0" --notes-file release-notes.md
    ```
 
 4. The verified-tag job writes a publication plan, and the publisher then
@@ -83,15 +89,15 @@ Set `QVR_ATPROTO_APP_PASSWORD` as a secret in the `package-index` environment, u
 
 ### Provenance claims
 
-[Provenance claims](https://quivers.dev/reference/qvr/packages/#splits-and-merges) record which published packages the members come from. They name published releases, so write them after the release is verified. The fixation score of `reading` comes from `response_models`. The declaration in `.github/review/` states that pair ahead of the release, and a workflow checks it with `qvr ci provenance-check .github/review/*.json` when a push changes it.
+[Provenance claims](https://quivers.dev/reference/qvr/packages/#splits-and-merges) record which published packages the members come from. They name published releases, so write them after the release is verified. The fixation score of `reading` comes from `@aaronstevenwhite.io/parser_linking/response_models`. The declaration in `.github/review/` states that pair ahead of the release, and a workflow checks it with `qvr ci provenance-check .github/review/*.json` when a push changes it.
 
 The command checks the declaration against the published source and the members in the working tree, and it refuses a relation or a change that differs from the one that it computes. It needs no release tag and no credentials, and it writes no record.
 
 The `derive` command below drafts the claim in `reading.json` and lists the symbols that it cannot pair, and those must be paired or dropped by hand before the claim is published.
 
 ```sh
-qvr provenance derive --from @aaronstevenwhite.io/response_models@0.1.0 \
-  --to @aaronstevenwhite.io/reading@0.1.0 --draft reading.json
+qvr provenance derive --from @aaronstevenwhite.io/parser_linking/response_models@0.1.0 \
+  --to @aaronstevenwhite.io/process_models/reading@0.1.0 --draft reading.json
 ```
 
 The completed draft should hold the pair of [the reviewed declaration](.github/review/reading-from-response-models.json), which relates `response_models.likelihood.fixation` to `reading.sequences.lognormal_fixation` as adapted. Publication is a manual step that no workflow performs. Once the owner of the workspace has approved the completed draft, publish it with `qvr provenance publish reading.json`. The source and the target have the same publisher, so the claim needs no endorsement.

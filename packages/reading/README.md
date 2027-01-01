@@ -11,8 +11,8 @@ In a local project, set the `reading` dependency to the path of this package bef
 For a published version, install Quivers with the `layers` extra using Python 3.14 or later, and run `qvr add` with the package's publisher-qualified name from the directory containing your project's `qvr.toml`.
 
 ```sh
-python -m pip install 'quivers[layers]>=0.99'
-qvr add @aaronstevenwhite.io/reading
+python -m pip install 'quivers[layers]>=0.100'
+qvr add @aaronstevenwhite.io/process_models/reading
 ```
 
 ## Interface
@@ -33,11 +33,11 @@ The package represents a text as regions of character positions, and its other m
 
 The likelihoods are stated as programs. `trial`, `fixation`, `placement`, `jump_steps`, `jump_path` and the `landing` program of `Landings` observe their data, and the meaning of each is the weight that it puts on those data. `fixation`, `placement`, `jump_path` and `landing` always return the integer 0, which carries no information. These programs validate nothing. Only `next_jump` draws, and its effect is `random`.
 
-Each program has a validated score beside it, with the empty effect row. `trial_score`, `fixation_score` and `lognormal_fixation` return a `Result` whose error is the problem reported by `observation` or `chronometry`. `jump_score`, `wait_score` and `path_score` return a `Result` whose error is a `JumpProblem`: `InvalidRates` for rates that are negative or not finite, and `InvalidJump` for a jump that names no event or has a negative or infinite wait. A valid jump to an event of rate zero has a score of $-\infty$. `jump_from` returns `InvalidRates` in the same case.
+Each program has a validated score beside it, with the empty effect row. `trial_score`, `fixation_score` and `lognormal_fixation` return a `Result` whose error is the problem reported by `timeseries/observation` or `timeseries/chronometry`. `jump_score`, `wait_score` and `path_score` return a `Result` whose error is a `JumpProblem`: `InvalidRates` for rates that are negative or not finite, and `InvalidJump` for a jump that names no event or has a negative or infinite wait. A valid jump to an event of rate zero has a score of $-\infty$. `jump_from` returns `InvalidRates` in the same case.
 
 The remaining functions do not check their arguments, and each page states what its functions assume.
 
-[`chronometry`](https://github.com/quivers-dev/timeseries/tree/v0.1.0/packages/chronometry) provides distributions of response times and durations, and [`observation`](https://github.com/quivers-dev/timeseries/tree/v0.1.0/packages/observation) provides the handling of missing values. [`clocks`](https://github.com/quivers-dev/timeseries/tree/v0.1.0/packages/clocks) represents the time bases of a recording and of the events that it responds to, and the test of onset times in `reading.selfpaced` uses its grids. `reading` depends on all three. [`eeg`](https://github.com/quivers-dev/timeseries/tree/v0.1.0/packages/eeg) and [`meg`](https://github.com/quivers-dev/timeseries/tree/v0.1.0/packages/meg) model brain activity recorded during reading.
+[`timeseries/chronometry`](https://github.com/quivers-dev/timeseries/tree/v0.1.0/packages/chronometry) provides distributions of response times and durations, and [`timeseries/observation`](https://github.com/quivers-dev/timeseries/tree/v0.1.0/packages/observation) provides the handling of missing values. [`timeseries/clocks`](https://github.com/quivers-dev/timeseries/tree/v0.1.0/packages/clocks) represents the time bases of a recording and of the events that it responds to, and the test of onset times in `reading.selfpaced` uses its grids. `reading` depends on all three. [`timeseries/eeg`](https://github.com/quivers-dev/timeseries/tree/v0.1.0/packages/eeg) and [`timeseries/meg`](https://github.com/quivers-dev/timeseries/tree/v0.1.0/packages/meg) model brain activity recorded during reading.
 
 The sources cited across the package are collected under [Package references](src/reading.qvr.md#package-references).
 
@@ -66,7 +66,7 @@ Run `python -m pytest -q checks` in this package directory for the host checks, 
 
 ## Versions
 
-The manifest identifies version 0.1.0 and requires Quivers >=0.99. The workspace README describes [how versions are published](https://github.com/aaronstevenwhite/process-models#releases). See the [changelog](CHANGELOG.md) for changes and migration notes.
+The manifest identifies version 0.1.0 and requires Quivers >=0.100. The workspace README describes [how versions are published](https://github.com/aaronstevenwhite/process-models#releases). See the [changelog](CHANGELOG.md) for changes and migration notes.
 
 ## License
 

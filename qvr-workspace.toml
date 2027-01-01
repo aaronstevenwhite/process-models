@@ -1,4 +1,5 @@
 [workspace]
+name = "process_models"
 members = [
     "packages/accumulators",
     "packages/neurodynamics",
